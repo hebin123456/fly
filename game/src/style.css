@@ -1056,12 +1056,6 @@ button {
 }
 
 /* ============================================================ 棋盘上的动态元素 */
-.piece {
-  filter: drop-shadow(0 1.5px 1.2px rgba(0, 0, 0, 0.4));
-}
-.piece .hit-dummy {
-  display: none;
-}
 .choice {
   cursor: pointer;
 }
@@ -1069,9 +1063,9 @@ button {
   fill: transparent;
 }
 .choice-src .src-ring {
-  fill: rgba(255, 255, 255, 0.2);
+  fill: none;
   stroke: #ffffff;
-  stroke-width: 2.4;
+  stroke-width: 2;
   animation: pulseRing 1.05s ease-in-out infinite;
   filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.5));
 }

@@ -1,0 +1,154 @@
+/* --u 对应引擎的一个坐标单位。所有投影和点击层都使用同一个透视原点。 */
+#game-board {
+  container-type: inline-size;
+  aspect-ratio: 1 / .88;
+  width: min(100%, calc((100svh - 154px) / .88));
+  max-width: 880px;
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+  isolation: isolate;
+}
+.flight-world {
+  --u: .198cqw;
+  position: absolute;
+  left: 5.4%;
+  top: -5.4%;
+  width: 89.2%;
+  aspect-ratio: 1;
+  transform-style: preserve-3d;
+  transform: perspective(320cqw) rotateX(29deg);
+}
+.flight-world > *, .piece svg, .airframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tray {
+  --d: calc(var(--u) * 2);
+  inset: -2.3%;
+  height: auto;
+  width: auto;
+  border-radius: 6%;
+  background: linear-gradient(140deg, #fff 15%, #e6f7ff 65%, #c5e6ff);
+  box-shadow:
+    inset 0 0 0 var(--u) white,
+    inset 0 0 0 var(--d) #a1cded,
+    0 var(--d) #8abddf,
+    0 calc(2 * var(--d)) #427ccb,
+    0 calc(3 * var(--d)) #285fb1,
+    0 calc(4 * var(--d)) #154992,
+    0 calc(5 * var(--d)) #11396e,
+    0 calc(6 * var(--d)) #3577af,
+    0 calc(7 * var(--d)) #153b70,
+    0 calc(9 * var(--d)) calc(6 * var(--d)) #11376944,
+    0 calc(15 * var(--d)) calc(18 * var(--d)) #1a578133;
+}
+.surface {
+  border-radius: 4%;
+  box-shadow: 0 0 0 calc(var(--u) * 2) #d4eaff, 0 var(--u) calc(2 * var(--u)) #23619488;
+  transform: translateZ(calc(2 * var(--u)));
+}
+#fx-pieces, #fx-pieces .piece, .airframe { transform-style: preserve-3d; pointer-events: none; }
+#fx-pieces { transform: translateZ(calc(3 * var(--u))); }
+#fx-pieces .piece {
+  position: absolute;
+  width: 7.991%;
+  aspect-ratio: 1;
+}
+.airframe {
+  transform: translateZ(calc(var(--lift) * var(--u))) rotateZ(var(--yaw));
+}
+.plane-shade {
+  transform: translate(3%, 6%) rotateZ(var(--yaw));
+  opacity: .34;
+  filter: blur(var(--u));
+}
+.tail-fin { transform: translateZ(calc(5 * var(--u))) rotateY(90deg); }
+.piece.done::after {
+  content: '★';
+  position: absolute;
+  right: -7%;
+  top: -7%;
+  width: 44%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #b86308;
+  background: #ffdf49;
+  border: var(--u) solid white;
+  font-size: calc(11 * var(--u));
+  box-shadow: 0 var(--u) var(--u) #72420977;
+  transform: translateZ(calc(9 * var(--u)));
+}
+.board-svg { transform: translateZ(calc(6 * var(--u))); overflow: visible; }
+#game-board.overhead {
+  aspect-ratio: 1;
+  width: min(100%, calc(100svh - 154px));
+}
+.overhead .flight-world {
+  top: 2%;
+  left: 2%;
+  width: 96%;
+  transform: rotateX(0);
+  --u: .213cqw;
+}
+.overhead .tray { box-shadow: 0 4px 0 #76acd8, 0 15px 30px #114d8740; }
+.overhead .airframe { transform: rotateZ(var(--yaw)) scale(calc(1 + var(--lift) * .005)); }
+
+.camera {
+  position: absolute;
+  top: 4px;
+  right: 2%;
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid #cddfed;
+  border-radius: 12px;
+  background: #ffffffce;
+  z-index: 2;
+}
+.camera button {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 9px;
+  color: #406482;
+  background: transparent;
+}
+.camera button[aria-pressed="true"] { color: white; background: #226ac4; }
+#move-options { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+#move-options:empty { display: none; }
+.turn-card:has(.move-option) #btn-roll { color: #21558c; background: #f1f7ff; letter-spacing: 0; }
+
+.move-option {
+  cursor: pointer;
+  min-height: 46px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #fff;
+  background: #176bd5;
+  border: 1px solid #135db4;
+  border-radius: 12px;
+  box-shadow: 0 3px 0 #0c4796;
+}
+.move-option[data-move="launch"] { background: #e6f5ff; color: #164c8c; border-color: #aed6fa; box-shadow: 0 3px 0 #a8cdf2; }
+.move-option:only-child { grid-column: 1/-1; }
+.move-option:hover { filter: brightness(1.06); }
+.move-option:active { transform: translateY(2px); box-shadow: none; }
+#fx-choices .choice-src { touch-action: manipulation; }
+@media (max-width: 900px) {
+  #game-board, #game-board.overhead { width: 100%; max-width: 680px; }
+  .board-area .turn-float { left: 2%; transform: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 560px) {
+  #view-game .turn-card { gap: 10px; padding: 14px; }
+  #view-game .dice { width: 62px; height: 62px; flex-basis: 62px; }
+  #view-game .dice-svg { width: 54px; height: 54px; }
+  #view-game .dice-row { gap: 8px; flex-wrap: wrap; }
+  #view-game .btn-roll { letter-spacing: 0; font-size: 16px; padding: 14px 8px; }
+}

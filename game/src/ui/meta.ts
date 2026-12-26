@@ -16,9 +16,9 @@ export interface ColorMeta {
 
 export const COLOR_META: Record<ColorKey, ColorMeta> = {
   yellow: { key: 'yellow', name: '黄方', seat: '左上停机坪', css: '#F5A61E', ink: '#8A5300', soft: '#FFF3DC', line: '#F2D8A2' },
-  blue: { key: 'blue', name: '蓝方', seat: '右上停机坪', css: '#3955B0', ink: '#22357A', soft: '#E5EAF9', line: '#B7C2EA' },
-  red: { key: 'red', name: '红方', seat: '左下停机坪', css: '#A8190F', ink: '#7C120B', soft: '#FBE6E3', line: '#ECB5AF' },
-  green: { key: 'green', name: '绿方', seat: '右下停机坪', css: '#307545', ink: '#1E5230', soft: '#E2F0E7', line: '#B5D8C3' },
+  blue: { key: 'blue', name: '蓝方', seat: '右上停机坪', css: '#2672E4', ink: '#22357A', soft: '#E5EAF9', line: '#B7C2EA' },
+  red: { key: 'red', name: '红方', seat: '左下停机坪', css: '#EA374B', ink: '#7C120B', soft: '#FBE6E3', line: '#ECB5AF' },
+  green: { key: 'green', name: '绿方', seat: '右下停机坪', css: '#009D79', ink: '#1E5230', soft: '#E2F0E7', line: '#B5D8C3' },
 };
 
 /** 大厅座位卡片的排列顺序（与棋盘四个角落对应：上排黄/蓝，下排红/绿） */

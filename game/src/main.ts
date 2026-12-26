@@ -11,6 +11,7 @@ import {
   cellOfPos,
   currentPlayer,
   finishedCount,
+  isPlanePaused,
 } from './core';
 import type {
   AIDifficulty,
@@ -56,13 +57,11 @@ const streakChip = $id<HTMLElement>('streak-chip');
 const diceEl = $id<HTMLElement>('dice');
 const btnRoll = $id<HTMLButtonElement>('btn-roll');
 let btnShake: HTMLButtonElement | null = null;
+const moveOptions = $id<HTMLElement>('move-options');
 const moveHint = $id<HTMLElement>('move-hint');
 const playerList = $id<HTMLElement>('player-list');
 const logList = $id<HTMLElement>('log-list');
 const overlay = $id<HTMLElement>('overlay');
-
-declare const __BOARD_FILE__: string;
-const BOARD_URL = import.meta.env.BASE_URL + (import.meta.env.DEV ? 'board.svg' : __BOARD_FILE__);
 
 // ---------------------------------------------------------------- 全局状态
 type Tone = '' | 'big' | 'cap' | 'good';
@@ -352,7 +351,7 @@ function refresh(): void {
   const waitLabel = actorAuto ? '电脑代打中…' : actorOffline ? '对方掉线，等待重连…' : '等待其他玩家';
   if (over) btnRoll.textContent = '对局结束';
   else if (game.phase === 'await-roll') btnRoll.textContent = human ? (busy || roomPending ? '掷骰中…' : '掷骰子') : waitLabel;
-  else btnRoll.textContent = human ? '请选飞机' : waitLabel;
+  else btnRoll.textContent = human ? `掷出 ${game.dice} 点` : waitLabel;
   dice.setEnabledLook(canRoll);
   updateShakeButton();
 
@@ -366,11 +365,17 @@ function refresh(): void {
     turnFloat.innerHTML = `<span class="dot${human ? ' mine' : ''}" style="background:${meta.css}"></span>${esc(label)}`;
   }
 
+  if (busy || roomPending || !human || game.phase !== 'await-move') moveOptions.replaceChildren();
+
   // 提示
   if (over) setHint('');
   else if (myPlace) setHint(`你的名次已确定为第 ${myPlace} 名，其他玩家继续比赛。`);
-  else if (game.phase === 'await-move' && human) setHint('点击闪烁的飞机（或直接点击落点标记）来移动它。');
-  else if (game.phase === 'await-roll' && human) setHint(game.sixStreak > 0 ? '掷出 6 点，再掷一次！' : '', game.sixStreak > 0 ? 'good' : '');
+  else if (game.phase === 'await-move' && human) {
+    const state = game;
+    const paused = actor.planes.filter(p => p.status === 'track' && isPlanePaused(state, p));
+    if (paused.length) setHint(`${paused.map(p => p.id + 1).join('、')} 号机因下雨暂停本回合。`, 'warn');
+    else setHint('');
+  } else if (game.phase === 'await-roll' && human) setHint(game.sixStreak > 0 ? '掷出 6 点，再掷一次！' : '', game.sixStreak > 0 ? 'good' : '');
   else setHint('');
 
   refreshPlayers();
@@ -385,11 +390,12 @@ function renderGame(): void {
 // ---------------------------------------------------------------- 对局操作（统一走服务端）
 function onPickChoice(move: Move, slot?: number): void {
   if (!game || !roomInfo || roomPending || busy) return;
-  if (game.phase !== 'await-move') return;
+  if (game.phase !== 'await-move' || !game.legalMoves.includes(move)) return;
   const actor = currentPlayer(game);
   if (actor.kind !== 'human' || actor.color !== roomInfo.mySeat) return;
   let mv = move;
   if (move.kind === 'launch' && slot != null && slot !== move.planeId) mv = { ...move, planeId: slot, planeIds: [slot] };
+  window.clearTimeout(autoMoveTimer);
   gameBoard.clearChoices();
   sendRoomMove(mv);
 }
@@ -494,7 +500,7 @@ function updateShakeButton(): void {
   if (!btnShake) return;
   const over = !game || game.phase === 'game-over';
   const show =
-    !!roomInfo && roomInfo.started && !!roomInfo.mySeat && game && !over && !placeOf(game, roomInfo.mySeat) && (roomInfo.isController || isTouchDevice());
+    !!roomInfo && roomInfo.started && !!roomInfo.mySeat && game && !over && game.phase !== 'await-move' && !placeOf(game, roomInfo.mySeat) && (roomInfo.isController || isTouchDevice());
   btnShake.classList.toggle('hidden', !show);
   if (!show) return;
   btnShake.classList.remove('on');
@@ -554,14 +560,16 @@ btnResign?.addEventListener('click', () => {
 
 // ---------------------------------------------------------------- 房间（服务端权威）同步
 let roomQueue: { room: TableRoom; events: GameEvent[] }[] = [];
-let roomAutoKey = '';
+let autoMoveTimer: number | undefined;
 let roomPending = false;
 
 function resetSession(): void {
+  gameBoard.reset();
   session += 1;
   busy = false;
   roomPending = false;
-  roomAutoKey = '';
+  window.clearTimeout(autoMoveTimer);
+  moveOptions.replaceChildren();
   roomQueue = [];
   resignArmed = false;
   if (resignTimer) window.clearTimeout(resignTimer);
@@ -670,42 +678,52 @@ async function drainRoomQueue(): Promise<void> {
   }
 }
 
-function syncRoomTurn(): void {
+function syncRoomTurn(allowAuto = true): void {
+  window.clearTimeout(autoMoveTimer);
+  moveOptions.replaceChildren();
   if (!roomInfo || !game) return;
-  const actor = currentPlayer(game);
-  const mine = actor.kind === 'human' && actor.color === roomInfo.mySeat;
-  if (game.phase === 'await-move' && mine && !busy) {
-    gameBoard.showChoices(game, onPickChoice);
-    if (game.legalMoves.length === 1) {
-      const key = `${game.rollCount}:${game.turn}:${game.dice}:${game.phase}`;
-      if (roomAutoKey !== key) {
-        roomAutoKey = key;
-        const mySession = session;
-        window.setTimeout(() => {
-          if (mySession !== session || !roomInfo || !game || busy || roomAutoKey !== key) return;
-          const cur = currentPlayer(game);
-          if (game.phase === 'await-move' && game.legalMoves.length === 1 && cur.kind === 'human' && cur.color === roomInfo.mySeat) {
-            gameBoard.clearChoices();
-            sendRoomMove(game.legalMoves[0]);
-          }
-        }, scaled(420));
+  const state = game;
+  const actor = currentPlayer(state);
+  if (state.phase === 'await-move' && isMyActor(actor) && !busy && !roomPending) {
+    gameBoard.showChoices(state, onPickChoice);
+    const [only] = state.legalMoves;
+    // 即使场上的飞机因雨停飞，也应让本人确认出子。旧帧的定时器不能替下一次掷骰操作。
+    const confirmLaunch = only?.kind === 'launch' && actor.planes.some(p => p.status === 'track');
+    if (allowAuto && state.legalMoves.length === 1 && !confirmLaunch) {
+      autoMoveTimer = window.setTimeout(() => {
+        if (game === state) onPickChoice(only);
+      }, scaled(420));
+    } else {
+      for (const move of state.legalMoves) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.move = move.kind;
+        button.className = 'move-option';
+        if (move.kind === 'launch') {
+          button.textContent = '出新飞机';
+        } else {
+          const id = move.planeIds.map(i => i + 1).join('、');
+          button.textContent = `移动 ${id} 号机`;
+        }
+        button.addEventListener('click', () => onPickChoice(move));
+        moveOptions.append(button);
       }
     }
-  } else if (!(game.phase === 'await-move' && mine)) {
+  } else {
     gameBoard.clearChoices();
   }
   refresh();
 }
 
 function sendRoomMove(mv: Move): void {
-  if (!roomInfo || roomPending) return;
+  if (!roomInfo || !game || roomPending) return;
   roomPending = true;
   refresh();
   const mySession = session;
-  void lobby.action('move', { move: mv }).then((room) => {
+  void lobby.action('move', { move: mv, rollCount: game.rollCount }).then((room) => {
     if (session === mySession && !room) {
       roomPending = false;
-      syncRoomTurn();
+      syncRoomTurn(false);
     }
   });
 }
@@ -764,13 +782,24 @@ function showRoomResult(): void {
 }
 
 // ---------------------------------------------------------------- 启动
-const RULES_HTML = `<b>规则摘要</b>：每人 4 架飞机，先让 4 架全部刚好到达直道最后一格（带五角星回停机坪）者胜。默认只决出第一名。选择「决出所有名次」时，完赛者按顺序排名，认输者排在剩余名次的最后，剩一人时自动确定其名次。掷 6 起飞到门口并可再投一次，也可在开局前开启 5 点起飞；落到本色格跳 4 格（直道门口不再跳）；走到航道入口若撞机则停下，否则直飞 12 格，飞过归位直道的条纹格时也会撞机；直道必须刚好到达，多出原路回退；撞机时守方不多于攻方，守方回停机坪；守方多 1 架，双方都回停机坪；守方多 2 架及以上，只有攻方回停机坪。`;
+const RULES_HTML = `<b>规则摘要</b>：每人 4 架飞机，先让 4 架全部刚好到达直道最后一格（带五角星回停机坪）者胜。默认只决出第一名。选择「决出所有名次」时，完赛者按顺序排名，认输者排在剩余名次的最后，剩一人时自动确定其名次。掷 6 可选出新飞机或移动场上飞机，走完可再投一次。开局前也可开启 5 点起飞。落到本色格跳 4 格（直道门口不再跳）；走到航道入口若撞机则停下，否则直飞 12 格，飞过归位直道的条纹格时也会撞机；直道必须刚好到达，多出原路回退；撞机时守方不多于攻方，守方回停机坪；守方多 1 架，双方都回停机坪；守方多 2 架及以上，只有攻方回停机坪。`;
 
 async function boot(): Promise<void> {
   gameBoard = new BoardView();
   gameBoard.speed = speedFactor();
   dice = new DiceView(diceEl);
-  await gameBoard.mount(gameBoardEl, BOARD_URL);
+  gameBoard.mount(gameBoardEl);
+  const cameras = document.querySelectorAll<HTMLButtonElement>('[data-camera]');
+  const setCamera = (mode: string) => {
+    gameBoardEl.classList.toggle('overhead', mode === 'top');
+    cameras.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.camera === mode)));
+  };
+  try { if (localStorage.getItem('fxq_camera') === 'top') setCamera('top'); } catch { /* 隐私模式 */ }
+  cameras.forEach(button => button.addEventListener('click', () => {
+    const mode = button.dataset.camera!;
+    setCamera(mode);
+    try { localStorage.setItem('fxq_camera', mode); } catch { /* 隐私模式 */ }
+  }));
   applySpeed();
 
   const speedSel = document.getElementById('speed-select') as HTMLSelectElement | null;

@@ -1,8 +1,8 @@
-/**
- * 棋盘视图：注入 feixingqi-board.svg（去掉静态停机坪棋子），在其上叠加动态棋子、
- * 可走步高亮、天气小动画，以及飞行动画。
- */
+/** 棋盘与飞机共享 450.5 × 450.5 的地面坐标。交互层随桌面一起变换。 */
+import { aircraft, flightTable } from './flight-table';
+import './flight-table.css';
 import {
+  BOARD_SIZE,
   DOOR_POS,
   FINISH_POS,
   RING_SPOTS,
@@ -14,7 +14,6 @@ import {
   yardSlotXY,
 } from '../core';
 import type { ColorKey, GameState, Move, PlayerState, WeatherKey, WeatherState } from '../core';
-import { COLOR_META } from './meta';
 
 const NS = 'http://www.w3.org/2000/svg';
 const COLOR_ORDER: ColorKey[] = ['yellow', 'blue', 'red', 'green'];
@@ -26,21 +25,18 @@ export interface PieceLayout {
   scale: number;
   /** 已到达终点：棋子回到停机坪机位，右上角画五角星 */
   done?: boolean;
+  altitude?: number;
 }
 
 /** 同一格叠放时的偏移（单位：棋盘坐标 px） */
 const CLUSTER_OFFSETS: Record<number, [number, number][]> = {
   1: [[0, 0]],
-  2: [[-3.6, 0], [3.6, 0]],
-  3: [[0, -3.9], [3.5, 2.0], [-3.5, 2.0]],
-  4: [[2.7, -2.7], [2.7, 2.7], [-2.7, 2.7], [-2.7, -2.7]],
+  2: [[-5.5, 0], [5.5, 0]],
+  3: [[0, -5.8], [5.5, 3.6], [-5.5, 3.6]],
+  4: [[5, -5], [5, 5], [-5, 5], [-5, -5]],
 };
-const STACK_SCALE: Record<number, number> = { 1: 1, 2: 0.78, 3: 0.72, 4: 0.66 };
+const STACK_SCALE: Record<number, number> = { 1: 1, 2: 0.65, 3: 0.55, 4: 0.51 };
 const SPOT_R = 9.4;
-const GLYPH_SCALE = 0.56;
-/** 到达徽标：五角星（以 0,0 为中心，外接半径约 3.1） */
-const STAR_PATH =
-  'M0,-3.1 L0.82,-1.13 L2.95,-0.96 L1.33,0.43 L1.82,2.51 L0,1.4 L-1.82,2.51 L-1.33,0.43 L-2.95,-0.96 L-0.82,-1.13 Z';
 /** 天气图标用的云朵轮廓（局部坐标，中心大约在 (0,-7)） */
 const CLOUD_PATH =
   'M-8.2,-2.2 C-10.8,-2.2 -12,-4.2 -12,-6.2 C-12,-8.7 -10.1,-10.3 -7.8,-10.3 C-7.1,-12.9 -4.8,-14.2 -2.4,-14.2 C0.1,-14.2 2.2,-12.7 2.9,-10.5 C3.6,-11.2 4.6,-11.6 5.7,-11.6 C8.3,-11.6 10.3,-9.6 10.3,-7.1 C12.1,-6.8 13.4,-5.2 13.4,-3.4 C13.4,-2.6 12.9,-2.2 12.2,-2.2 Z';
@@ -154,11 +150,11 @@ export function layoutPieces(state: GameState): Map<string, PieceLayout> {
       const key = `${player.color}-${plane.id}`;
       if (plane.status === 'hangar') {
         const [x, y] = yardSlotXY(player.color, plane.id);
-        out.set(key, { x, y, angle: 0, scale: 1 });
+        out.set(key, { x, y, angle: PARK_ANGLE[player.color], scale: PARK_SCALE });
       } else if (plane.status === 'finished') {
         // 到达的棋子回到停机坪自己的机位，右上角标记五角星
         const [x, y] = yardSlotXY(player.color, plane.id);
-        out.set(key, { x, y, angle: 0, scale: 1, done: true });
+        out.set(key, { x, y, angle: PARK_ANGLE[player.color], scale: PARK_SCALE, done: true });
       } else {
         const gk = cellKeyOf(player.color, plane.pos);
         const arr = groups.get(gk) ?? [];
@@ -178,16 +174,21 @@ export function layoutPieces(state: GameState): Map<string, PieceLayout> {
         x: bx + ox,
         y: by + oy,
         angle: posAngle(item.color, item.pos),
-        scale: STACK_SCALE[n],
+        scale: STACK_SCALE[n] * TRACK_SCALE,
       });
     });
   }
   return out;
 }
 
+// 停机坪中的飞机朝向各自的出口。
+const PARK_ANGLE = { yellow: 135, blue: -135, red: 45, green: -45 };
+const PARK_SCALE = 1.03;
+const TRACK_SCALE = .78;
+
 interface Mover {
   id: number;
-  el: SVGGElement;
+  el: HTMLDivElement;
   cur: PieceLayout;
   ox: number;
   oy: number;
@@ -197,32 +198,23 @@ interface Mover {
 export class BoardView {
   private svg!: SVGSVGElement;
   private weatherLayer!: SVGGElement;
-  private piecesLayer!: SVGGElement;
+  private piecesLayer!: HTMLDivElement;
   private choicesLayer!: SVGGElement;
-  private pieceEls = new Map<string, SVGGElement>();
+  private pieceEls = new Map<string, HTMLDivElement>();
   private weatherSig = '';
   private mounted = false;
   /** 动画速度倍率（1 = 正常；<1 更快，供 ?fast=1 或测试使用） */
   speed = 1;
 
-  /** 加载并注入棋盘 SVG（只需一次） */
-  async mount(container: HTMLElement, url: string): Promise<void> {
+  mount(container: HTMLElement): void {
     if (this.mounted) return;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`棋盘加载失败: ${res.status}`);
-    container.innerHTML = await res.text();
-    const svg = container.querySelector('svg');
-    if (!svg) throw new Error('棋盘 SVG 解析失败');
-    svg.removeAttribute('width');
-    svg.removeAttribute('height');
-    svg.classList.add('board-svg');
-    svg.querySelector('#yard-pieces')?.remove(); // 动态绘制棋子，去掉底图上的静态棋子
-
+    container.innerHTML = flightTable();
+    const svg = container.querySelector<SVGSVGElement>('.board-svg')!;
     this.svg = svg;
     this.weatherLayer = svgEl('g', { id: 'fx-weather' });
-    this.piecesLayer = svgEl('g', { id: 'fx-pieces' });
+    this.piecesLayer = container.querySelector<HTMLDivElement>('#fx-pieces')!;
     this.choicesLayer = svgEl('g', { id: 'fx-choices' });
-    svg.append(this.weatherLayer, this.piecesLayer, this.choicesLayer);
+    svg.append(this.weatherLayer, this.choicesLayer);
     this.mounted = true;
   }
 
@@ -269,36 +261,36 @@ export class BoardView {
   }
 
   // ------------------------------------------------------------ 棋子绘制
-  private applyTransform(g: SVGGElement, p: PieceLayout): void {
-    g.setAttribute('transform', `translate(${p.x.toFixed(2)},${p.y.toFixed(2)}) rotate(${p.angle.toFixed(1)}) scale(${p.scale.toFixed(3)})`);
+  private applyTransform(g: HTMLDivElement, p: PieceLayout): void {
+    // 位置用棋盘百分比，飞行高度使用与棋盘同比缩放的世界单位。
+    g.style.left = `${100 * p.x / BOARD_SIZE}%`;
+    g.style.top = `${100 * p.y / BOARD_SIZE}%`;
+    g.style.transform = `translate(-50%, -50%) scale3d(${p.scale},${p.scale},${p.scale})`;
+    g.style.setProperty('--yaw', `${p.angle}deg`);
+    g.style.setProperty('--lift', String(p.altitude ?? 0));
   }
 
   private drawPieces(layout: Map<string, PieceLayout>): void {
-    this.piecesLayer.innerHTML = '';
-    this.pieceEls.clear();
-    for (const player of this._playersInOrder(layout)) {
-      const done = !!player.layout.done;
-      const g = svgEl('g', {
-        class: `piece${done ? ' done' : ''}`,
-        'data-key': `${player.color}-${player.planeId}`,
-        'data-color': player.color,
-        ...(done ? { 'data-done': 'true' } : {}),
-      });
-      const disc = svgEl('circle', { r: SPOT_R, fill: COLOR_META[player.color].css, stroke: '#ffffff', 'stroke-width': 1.7 });
-      const glyph = svgEl('use', { href: '#plane', transform: `scale(${GLYPH_SCALE})`, fill: '#ffffff' });
-      g.append(disc, glyph);
-      if (done) {
-        // 右上角五角星徽标（不随棋子旋转）
-        const badge = svgEl('g', { class: 'piece-star', transform: 'translate(7.4,-7.4)' });
-        badge.append(
-          svgEl('circle', { r: 4.6, fill: '#fff7d6', stroke: '#b45309', 'stroke-width': 1 }),
-          svgEl('path', { d: STAR_PATH, fill: '#f59e0b', stroke: '#92400e', 'stroke-width': 0.6, 'stroke-linejoin': 'round' }),
-        );
-        g.append(badge);
+    for (const [key, el] of this.pieceEls) {
+      if (!layout.has(key)) {
+        el.remove();
+        this.pieceEls.delete(key);
       }
+    }
+    for (const player of this._playersInOrder(layout)) {
+      const key = `${player.color}-${player.planeId}`;
+      let g = this.pieceEls.get(key);
+      if (!g) {
+        g = document.createElement('div');
+        g.className = 'piece';
+        g.dataset.key = key;
+        g.dataset.color = player.color;
+        g.innerHTML = aircraft(player.color);
+        this.piecesLayer.append(g);
+        this.pieceEls.set(key, g);
+      }
+      g.classList.toggle('done', !!player.layout.done);
       this.applyTransform(g, player.layout);
-      this.piecesLayer.append(g);
-      this.pieceEls.set(`${player.color}-${player.planeId}`, g);
     }
   }
 
@@ -320,6 +312,13 @@ export class BoardView {
     this.drawPieces(layoutPieces(state));
   }
 
+  /** 换桌时销毁旧飞机，阻止上一局的动画修改新对局。 */
+  reset(): void {
+    this.pieceEls.clear();
+    this.piecesLayer.replaceChildren();
+    this.clearChoices();
+  }
+
   /** 大厅预览：只摆放已入座颜色的停机坪飞机 */
   renderYardPreview(colors: ColorKey[]): void {
     this.drawWeather([]);
@@ -327,7 +326,7 @@ export class BoardView {
     for (const color of colors) {
       for (let id = 0; id < 4; id++) {
         const [x, y] = yardSlotXY(color, id);
-        layout.set(`${color}-${id}`, { x, y, angle: 0, scale: 1 });
+        layout.set(`${color}-${id}`, { x, y, angle: PARK_ANGLE[color], scale: PARK_SCALE });
       }
     }
     this.drawPieces(layout);
@@ -373,8 +372,29 @@ export class BoardView {
         }
       } else {
         const pos = layout.get(`${color}-${move.planeId}`);
-        if (pos) this.choicesLayer.append(makeChoice('src', pos.x, pos.y, () => onPick(move)));
+        if (pos) {
+          const src = makeChoice('src', pos.x, pos.y, () => onPick(move));
+          if (pos.scale < TRACK_SCALE) {
+            // 叠在同一格时缩小各自的点击半径，防止最后绘制的飞机覆盖其他飞机。
+            src.querySelector('.src-ring')!.setAttribute('r', '6');
+            src.querySelector('.hit')!.setAttribute('r', '6');
+          }
+          src.dataset.planeId = String(move.planeId);
+          if (state.legalMoves.length > 1) {
+            const [x, y] = posToXY(color, move.fromPos!);
+            const dx = pos.x < x ? -7 : 7, dy = pos.y > y ? 7 : -7;
+            const badge = svgEl('g', { transform: `translate(${dx} ${dy})`, 'pointer-events': 'none' });
+            const text = svgEl('text', { 'text-anchor': 'middle', y: 3.3, fill: 'white', 'font-size': 9, 'font-weight': 800 });
+            text.textContent = String(move.planeId + 1);
+            badge.append(svgEl('circle', { r: 6.4, fill: '#163359', stroke: 'white', 'stroke-width': 1 }), text);
+            src.append(badge);
+          }
+          this.choicesLayer.append(src);
+        }
       }
+
+      // 起飞口已有飞机时，点击该位置只表示移动原机，出子请点停机坪或独立按钮。
+      if (move.kind === 'launch' && player.planes.some(p => p.status === 'track' && p.pos === DOOR_POS)) continue;
 
       // 落点标记（到达时标在直道最后一格）
       const dxy = posToXY(color, move.finalPos);
@@ -398,7 +418,7 @@ export class BoardView {
   }
 
   // ------------------------------------------------------------ 飞行动画
-  private tween(g: SVGGElement, from: PieceLayout, to: PieceLayout, ms: number, arc = 0): Promise<void> {
+  private tween(g: HTMLDivElement, from: PieceLayout, to: PieceLayout, ms: number, arc = 0): Promise<void> {
     return new Promise((resolve) => {
       if (ms <= 0) {
         this.applyTransform(g, to);
@@ -411,15 +431,15 @@ export class BoardView {
       const step = (now: number) => {
         const t = Math.min(1, (now - t0) / ms);
         const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-        let x = from.x + (to.x - from.x) * e;
-        let y = from.y + (to.y - from.y) * e;
-        let s = from.scale + (to.scale - from.scale) * e;
-        if (arc > 0) {
-          const k = Math.sin(Math.PI * e);
-          y -= k * Math.min(46, 14 + len * 0.28);
-          s *= 1 + 0.22 * k;
-        }
-        this.applyTransform(g, { x, y, angle: from.angle + dA * e, scale: s });
+        if (!g.isConnected) return resolve();
+        const height = arc ? Math.min(48, 20 + len * .19) : 3.5;
+        this.applyTransform(g, {
+          x: from.x + (to.x - from.x) * e,
+          y: from.y + (to.y - from.y) * e,
+          angle: from.angle + dA * e,
+          scale: from.scale + (to.scale - from.scale) * e,
+          altitude: Math.sin(Math.PI * e) * height,
+        });
         if (t < 1) requestAnimationFrame(step);
         else resolve();
       };
@@ -445,7 +465,7 @@ export class BoardView {
 
     const startBase: [number, number] =
       move.kind === 'launch' ? [0, 0] : posToXY(color, move.fromPos ?? 0);
-    const destScale = ids.length > 1 ? (STACK_SCALE[Math.min(ids.length, 4)] ?? 1) : 1;
+    const destScale = TRACK_SCALE * STACK_SCALE[Math.min(ids.length, 4)];
 
     const movers: Mover[] = [];
     for (const id of ids) {
@@ -456,7 +476,7 @@ export class BoardView {
       let cur: PieceLayout;
       if (move.kind === 'launch') {
         const [x, y] = yardSlotXY(color, id);
-        cur = { x, y, angle: 0, scale: 1 };
+        cur = { x, y, angle: PARK_ANGLE[color], scale: PARK_SCALE };
         this.applyTransform(el, cur);
       } else {
         const l = layoutBefore.get(key);
@@ -495,11 +515,11 @@ export class BoardView {
       if (isFinal && move.finished) {
         // 到达：先走到直道最后一格（位置 56），再飞回停机坪自己的机位；随后 render 会画上五角星
         const [fx, fy] = posToXY(color, FINISH_POS);
-        const arrive: PieceLayout = { x: fx, y: fy, angle: posAngle(color, FINISH_POS), scale: 1 };
+        const arrive: PieceLayout = { x: fx, y: fy, angle: posAngle(color, FINISH_POS), scale: TRACK_SCALE };
         await tweenAll(200 * this.speed, 0, () => arrive);
         await tweenAll(560 * this.speed, 1, (m) => {
           const [hx, hy] = yardSlotXY(color, m.id);
-          return { x: hx, y: hy, angle: 0, scale: 1, done: true };
+          return { x: hx, y: hy, angle: PARK_ANGLE[color], scale: PARK_SCALE, done: true };
         });
         continue;
       }
@@ -510,8 +530,7 @@ export class BoardView {
       else if (kind === 'runway') ms = 620;
       else if (kind === 'jump') ms = 430;
       else if (move.bounced && i >= forwardCount) ms = 80;
-      // 航道直飞沿着虚线航道滑过去（不走弧线）；普通跳子/起飞带一点腾空弧线
-      const arc = kind === 'runway' ? 0 : kind === 'jump' || move.kind === 'launch' ? 1 : 0;
+      const arc = kind === 'runway' || kind === 'jump' || move.kind === 'launch' ? 1 : 0;
       await tweenAll(ms * this.speed, arc, (m) => ({
         x: tx + m.ox,
         y: ty + m.oy,
@@ -530,7 +549,7 @@ export class BoardView {
         // 打雷：劈回停机坪
         await tweenAll(520 * this.speed, 1, (m) => {
           const [hx, hy] = yardSlotXY(color, m.id);
-          return { x: hx, y: hy, angle: 0, scale: 1 };
+          return { x: hx, y: hy, angle: PARK_ANGLE[color], scale: PARK_SCALE };
         });
       } else if (wx.typhoonPos != null) {
         // 台风：被吹到外圈另一格
@@ -552,7 +571,7 @@ export class BoardView {
     if (move.selfLost) {
       for (const m of movers) {
         const [x, y] = yardSlotXY(color, m.id);
-        jobs.push(this.tween(m.el, { ...m.cur }, { x, y, angle: 0, scale: 1 }, 480 * this.speed, 1));
+        jobs.push(this.tween(m.el, { ...m.cur }, { x, y, angle: PARK_ANGLE[color], scale: PARK_SCALE }, 480 * this.speed, 1));
       }
     }
 
@@ -563,7 +582,7 @@ export class BoardView {
       if (!vg || !from) continue;
       this.piecesLayer.append(vg);
       const [x, y] = yardSlotXY(cap.color, cap.planeId);
-      jobs.push(this.tween(vg, { ...from }, { x, y, angle: 0, scale: 1 }, 480 * this.speed, 1));
+      jobs.push(this.tween(vg, { ...from }, { x, y, angle: PARK_ANGLE[cap.color], scale: PARK_SCALE }, 480 * this.speed, 1));
     }
     if (jobs.length) await Promise.all(jobs);
   }

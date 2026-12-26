@@ -1506,6 +1506,60 @@ try {
   await pwA.close();
   await pwB.close();
 
+  // 在独立标签页回放由正式引擎生成的固定骰点，检查真实点击提交的走法。
+  const flight = await newTab();
+  await flight.nav(ORIGIN + '/fly/');
+  await flight.waitFor('飞行棋初始化', '!!window.__fxq?.lobby()');
+  const core = await import('../dist/server/core.mjs');
+  const six = () => .95;
+  const initial = core.createGame(['yellow', 'blue', 'green', 'red'].map(color => ({ color, kind: 'human' })), { launch: 'six-only' });
+  const first = core.rollDice(initial, six).state;
+  const launched = core.applyMove(first, first.legalMoves[0], six).state;
+  const rolled = core.rollDice(launched, six).state;
+  const replay = async state => {
+    await flight.js(`(() => {
+      const lobby = window.__fxq.lobby();
+      window.picks = [];
+      lobby.action = async (action, body) => { window.picks.push({action, ...body}); return {}; };
+      const room = { started: true, startedAt: Date.now(), table: 1, mySeat: 'yellow', seats: {}, state: ${JSON.stringify(state)} };
+      lobby.opts.onRoom(room, [], lobby);
+    })()`);
+  };
+  const pickPlane = async () => {
+    const point = await flight.js(`(() => {
+      const r = document.querySelector('[data-plane-id="0"] .hit').getBoundingClientRect();
+      return { x: r.x + r.width/2, y: r.y + r.height/2 };
+    })()`);
+    if (point?.x) await flight.mouse(point.x, point.y);
+    return flight.js('window.picks[0]?.move.kind');
+  };
+  await replay(rolled);
+  await sleep(760);
+  check('连续两个 6 不代选，起飞口只响应在途飞机', await flight.js(`
+    window.picks.length === 0 && document.querySelectorAll('#move-options button').length === 2 &&
+    document.querySelectorAll('.choice-dst').length === 1 && document.querySelectorAll('.airframe').length === 16`));
+  await flight.shot('fly-3d.png');
+  check('3D 视角点击起飞口选择前进', await pickPlane() === 'advance');
+  await flight.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 1, mobile: true });
+  await replay(rolled);
+  await flight.click('[data-camera="top"]');
+  check('手机俯视时点击飞机仍能选择前进', await pickPlane() === 'advance');
+  await replay(rolled);
+  await flight.click('[data-camera="3d"]');
+  await flight.click('[data-move="launch"]');
+  check('手机点出新飞机只提交一次起飞', await flight.js('window.picks.length === 1 && window.picks[0].move.kind === "launch" && window.picks[0].rollCount === 2'));
+  const moved = core.applyMove(rolled, rolled.legalMoves.find(m => m.kind === 'advance'), six).state;
+  await replay(core.rollDice(moved, six).state);
+  await flight.click('[data-move="advance"]');
+  check('外圈掷 6 可明确选择移动原机', await flight.js('window.picks[0]?.move.kind === "advance" && window.picks[0].move.planeId === 0'));
+  moved.players[0].planes[0].pausedSerial = moved.turnSerial;
+  await replay(core.rollDice(moved, six).state);
+  await sleep(760);
+  check('场上飞机淋雨时提示暂停，出新飞机仍需本人确认', await flight.js(`!window.picks.length &&
+    document.querySelector('#move-hint').textContent.includes('下雨') && !!document.querySelector('[data-move="launch"]')`));
+  check('手机棋盘无溢出或脚本错误', !flight.logs.length && await flight.js('document.documentElement.scrollWidth <= innerWidth'), flight.logs);
+  await flight.close();
+
   // 多人排名和桌内设置
   const racers = [await newTab(), await newTab(), await newTab()];
   const [pilot, second, third] = racers;

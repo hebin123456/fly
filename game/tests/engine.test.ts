@@ -205,6 +205,25 @@ test('仅 6 点出子：掷 5 无棋可走直接轮转；掷 6 可起飞到门�
   assert.equal(after.phase, 'await-roll');
 });
 
+test('掷出出子点数时，起飞口、外圈和直道上的飞机与新机都能选', () => {
+  for (const pos of [DOOR_POS, 3, 52]) {
+    for (const dice of [5, 6]) {
+      const st = twoPlayers(dice === 5 ? RULES_56 : RULES_6);
+      place(st, 'blue', 2, pos);
+      const next = rollDice(st, fixed(dice)).state;
+      const launch = next.legalMoves.find(m => m.kind === 'launch')!;
+      const advance = next.legalMoves.find(m => m.kind === 'advance')!;
+      assert.equal(advance.planeId, 2);
+      const launched = applyMove(next, launch).state.players[0].planes;
+      assert.equal(launched[2].pos, pos);
+      assert.equal(launched[0].pos, DOOR_POS);
+      const advanced = applyMove(next, advance).state.players[0].planes;
+      assert.equal(advanced[0].status, 'hangar');
+      assert.equal(advanced[2].pos, advance.finalPos);
+    }
+  }
+});
+
 test('5 或 6 点出子：掷 5 可起飞', () => {
   let st = twoPlayers(RULES_56);
   const r = rollDice(st, fixed(5));

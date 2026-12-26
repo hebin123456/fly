@@ -1225,6 +1225,7 @@ function handleAction(t, body) {
       const actor = t.state.players[t.state.turn];
       if (!actor || actor.kind !== 'human' || actor.color !== member.seat) throw httpError(403, '还没轮到你');
       if (t.state.phase !== 'await-move') throw httpError(409, '现在不能走子');
+      if (body.rollCount != null && body.rollCount !== t.state.rollCount) throw httpError(409, '请按当前骰子点数重新选择');
       let res;
       try {
         res = core.applyMove(t.state, body.move, t.rng);
