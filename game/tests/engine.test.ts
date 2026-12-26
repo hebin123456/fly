@@ -990,7 +990,7 @@ test('天气刷新：只在轮到下一位时按小概率生成、只在外圈�
   let r = rollDice(st, () => 0);
   assert.equal(r.events.filter((e) => e.type === 'weather-spawn').length, 1);
   assert.equal(r.state.weathers.length, 1);
-  assert.deepEqual(r.state.weathers[0], { kind: 'rain', cell: 1 });
+  assert.deepEqual(r.state.weathers[0], { kind: 'rain', cell: 1, turnsLeft: 3 });
   st = r.state;
   r = rollDice(st, () => 0);
   assert.equal(r.state.weathers.length, 2);
@@ -999,9 +999,12 @@ test('天气刷新：只在轮到下一位时按小概率生成、只在外圈�
   assert.equal(r.state.weathers.length, 3);
   assert.equal(new Set(r.state.weathers.map((w) => w.kind)).size, 3, '三种天气各出现一个');
   st = r.state;
-  // 三种都已在场：再轮转也不会重复刷新同一格或同一种
+  // 三处天气独立计时，最先出现的雨在第三回合结束后消失，不能原地重生。
+  assert.deepEqual(st.weathers.map(w => w.turnsLeft), [1, 2, 3]);
   r = rollDice(st, () => 0);
-  assert.equal(r.state.weathers.length, 3);
+  assert.deepEqual(r.state.weathers.map(w => [w.kind, w.turnsLeft]), [['typhoon', 1], ['thunder', 2]]);
+  assert.deepEqual(st.weathers.map(w => w.turnsLeft), [1, 2, 3], '不改变上一帧');
+  assert.ok(r.events.some(e => e.type === 'weather-expire' && e.weather.kind === 'rain'));
   assert.equal(r.events.filter((e) => e.type === 'weather-spawn').length, 0);
 
   // rng 恒为 0.5：不会触发刷新（不频繁）
@@ -1025,6 +1028,36 @@ test('天气刷新：只在轮到下一位时按小概率生成、只在外圈�
   }
 });
 
+test('三种天气均持续三个实际回合，连投不扣，无棋可走换人时扣一次', () => {
+  for (const kind of ['rain', 'typhoon', 'thunder'] as const) {
+    const start = twoPlayers({ ...RULES_6, weathers: [kind] });
+    let st = rollDice(start, () => 0).state;
+    assert.equal(st.weathers[0].turnsLeft, 3);
+    const rolled = rollDice(st, fixed(6)).state;
+    st = applyMove(rolled, rolled.legalMoves[0], fixed(6)).state;
+    assert.equal(st.weathers[0].turnsLeft, 3);
+    const move = rollDice(st, fixed(3)).state;
+    st = applyMove(move, move.legalMoves[0], fixed(3)).state;
+    assert.equal(st.weathers[0].turnsLeft, 2);
+    st = rollDice(st, fixed(3)).state;
+    assert.equal(st.weathers[0].turnsLeft, 1);
+    const last = rollDice(st, fixed(3)).state;
+    const expired = applyMove(last, last.legalMoves[0], fixed(3));
+    assert.equal(expired.state.weathers.length, 0);
+    assert.equal(expired.events.filter(e => e.type === 'weather-expire').length, 1);
+    assert.equal(rollDice(expired.state, () => 0).state.weathers[0].turnsLeft, 3);
+  }
+});
+
+test('跳过已定名次的座位不会多扣天气回合', () => {
+  const st = resignRace(race(), 'green').state;
+  st.rules.weathers = ['rain'];
+  st.weathers = [{ kind: 'rain', cell: 1, turnsLeft: 3 }];
+  const next = rollDice(st, fixed(3)).state;
+  assert.equal(next.turnSerial, 2);
+  assert.equal(next.weathers[0].turnsLeft, 2);
+});
+
 test('下雨：停在该格的飞机下一回合暂停，仍可操作其它飞机；天气踩中即消失', () => {
   const rules: RuleConfig = { launch: 'six-only', weathers: ['rain'] };
   const st = twoPlayers(rules, 'blue');
@@ -1032,7 +1065,7 @@ test('下雨：停在该格的飞机下一回合暂停，仍可操作其它飞�
   place(st, 'blue', 1, 1); // 另一架飞机，用来验证暂停时还能动它
   place(st, 'red', 0, 1);
   const cell = cellOfPos('blue', 5); // 蓝 3 + 2 = 5
-  st.weathers = [{ kind: 'rain', cell }];
+  st.weathers = [{ kind: 'rain', cell, turnsLeft: 1 }];
 
   const r = rollDice(st, fixed(2));
   const mv = r.state.legalMoves.find((m) => m.planeIds.join() === '0')!;
@@ -1041,7 +1074,9 @@ test('下雨：停在该格的飞机下一回合暂停，仍可操作其它飞�
   assert.equal(mv.weather?.paused, true);
   assert.ok(mv.weather?.planeIds.includes(0));
 
-  let after = applyMove(r.state, mv, fixed(2)).state;
+  const hit = applyMove(r.state, mv, fixed(2));
+  assert.ok(!hit.events.some(e => e.type === 'weather-expire'), '最后一回合踩中只触发效果');
+  let after = hit.state;
   assert.equal(after.weathers.length, 0, '被踩中的天气消失');
   const blue = after.players[0];
   assert.equal(blue.planes[0].pos, 5);
@@ -1082,7 +1117,7 @@ test('打雷：走到该格的飞机被直接劈回停机坪，天气消失', ()
   const rules: RuleConfig = { launch: 'six-only', weathers: ['thunder'] };
   const st = twoPlayers(rules, 'blue');
   place(st, 'blue', 0, 3);
-  st.weathers = [{ kind: 'thunder', cell: cellOfPos('blue', 5) }];
+  st.weathers = [{ kind: 'thunder', cell: cellOfPos('blue', 5), turnsLeft: 3 }];
   const r = rollDice(st, fixed(2));
   const mv = r.state.legalMoves[0];
   assert.equal(mv.weather?.kind, 'thunder');
@@ -1101,7 +1136,7 @@ test('台风：走到该格的飞机被随机吹到外圈其它格（不会进�
   const st = twoPlayers(rules, 'blue');
   place(st, 'blue', 0, 3);
   const hitCell = cellOfPos('blue', 5);
-  st.weathers = [{ kind: 'typhoon', cell: hitCell }];
+  st.weathers = [{ kind: 'typhoon', cell: hitCell, turnsLeft: 2 }];
   // 第一次 rng 决定骰子为 2；第二次 rng 决定台风目标（0 → 候选列表第一个）
   let calls = 0;
   const seq = () => {

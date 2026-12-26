@@ -167,11 +167,12 @@ game/
 8b. **天气（可选规则 `rules.weathers`，默认全关，可多选）**：包含 `rain`（下雨）/ `typhoon`（台风）/ `thunder`（打雷）。
     - 天气只会在**外圈 52 格**上随机生成（归位直道 / 终点 / 门垫不会出现）；每种天气同时最多一个；
     - 每次轮到下一位玩家时按 `WEATHER_SPAWN_CHANCE`（0.16）小概率刷新，避开有飞机停留或已有天气的格，不会特别频繁；
+    - 每处天气从出现起独立保留 **3 回合**。角标显示剩余回合数，连续 3 回合无人踩中会自动消失。每位玩家行动结束换人时扣一次，掷 6 连投和跳过已定名次的座位不额外扣减。
     - 飞机**最终停在**天气格上时触发效果并移除该天气（之后可以再刷新）：
       - **下雨**：停在该格上的全部己方飞机下一回合暂停一回合（`PlaneState.pausedSerial` = 下个自己的回合的 `turnSerial`），仍可操作其它飞机；
       - **台风**：走到该格的飞机被随机吹到外圈路线上的其它格（`Move.weather.typhoonPos`，不会进入直道，优先避开敌机与其它天气格）；
       - **打雷**：走到该格的飞机直接被劈回停机坪；
-    - `Move.weather` 记录本次触发的天气（`kind/cell/planeIds/paused/home/typhoonCell/typhoonPos`）；`GameState.weathers` 为当前盘面天气列表；`GameEvent` 新增 `weather-spawn / weather-rain / weather-typhoon / weather-thunder`。
+    - `Move.weather` 记录本次触发的天气（`kind/cell/planeIds/paused/home/typhoonCell/typhoonPos`）；`GameState.weathers` 为当前盘面天气列表；`GameEvent` 新增 `weather-spawn / weather-expire / weather-rain / weather-typhoon / weather-thunder`。
 9. **路线**：起飞先停在门口三角门垫（位置 0）；之后走 1 步进入紧挨门垫的门口第一格（位置 1，门垫方块里另一种颜色的三角格，例如黄方门口出去第一步是红格 `ring-43`，不是本色、不跳），走 2 步才落到本色格（位置 2，会跳 4 格）；沿外圈顺时针前进 50 格到直道门口（位置 50，不跳）后转入同色归位直道（位置 51–56，6 格；51–55 为途中格，56 为到达格）。
 9. **动画速度**：对局页顶栏可选 0.5× / 0.75× / 1× / 1.5× / 2×（默认 1×，存 localStorage `fxq_speed`），同时影响掷骰、走子动画、电脑思考间隔。
 10. **1 人 + 电脑 / 4 电脑观战**：进桌坐下后房主给空位「添加电脑」（低/中/高三档）即可开始；地址栏 `?auto=1&h=ai&ai=medium,medium,medium,hard&launch=five-or-six` 可直接以观战身份开一局 4 电脑。
@@ -267,7 +268,7 @@ if (state.phase === 'await-move') state = applyMove(state, state.legalMoves[0]).
 
 - 所有函数都是纯函数：不修改入参，返回新状态；`GameState` 可 `JSON.stringify` 存档 / 传输。
 - 随机数由外部注入（`Rng = () => number`），服务端可用带种子的 `mulberry32` 保证可复盘。
-- 事件 `GameEvent[]`：`roll / no-moves / extra-roll / turn / move / win / weather-spawn / weather-rain / weather-typhoon / weather-thunder`，UI 日志与联机广播都基于它。
+- 事件 `GameEvent[]`：`roll / no-moves / extra-roll / turn / move / win / weather-spawn / weather-expire / weather-rain / weather-typhoon / weather-thunder`，UI 日志与联机广播都基于它。
 - 天气刷新与台风落点使用随机数；本地对局和服务端都应将同一个 `rng` 传入 `rollDice(state, rng)`、`applyMove(state, move, rng)`（`applyMove` 第三个参数可省略，默认 `Math.random`）。
 
 ## 电脑 AI

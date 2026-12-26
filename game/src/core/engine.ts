@@ -29,7 +29,7 @@
  * 11. 叠子编队是可选规则（rules.stack，默认关闭）：开启后同色飞机在外圈同格或归位直道同格会叠在一起，
  *     掷一次骰子整叠一起走（门垫起飞仍是单架）；关闭时每架飞机各自单独走。
  * 12. 天气（可选规则 rules.weathers，默认全关）：只在「外圈 52 格」上随机出现，归位直道内不会生成；
- *     每种天气同时最多一个；每次轮到下一位玩家时有一定概率刷新（不频繁）；踩中后该天气消失、之后可再刷新：
+ *     每种天气同时最多一个；每次轮到下一位玩家时有一定概率刷新（不频繁）；踩中或连续 3 回合无人踩中后消失：
  *     - 下雨 rain：停在该格上的己方飞机下一回合不能移动（暂停一回合；你仍可操作其它飞机）；
  *     - 台风 typhoon：走到该格的飞机被随机吹到外圈其它格（不会吹进直道）；
  *     - 打雷 thunder：走到该格的飞机被直接劈回停机坪。
@@ -75,6 +75,7 @@ export function launchThreshold(rules: RuleConfig): number {
 
 /** 每次轮到下一位玩家时刷新天气的概率（不要特别频繁） */
 export const WEATHER_SPAWN_CHANCE = 0.16;
+export const WEATHER_DURATION_TURNS = 3;
 
 /** 把规则里的可选字段规范成确定值（天气去重、非法值忽略） */
 export function normalizeRules(rules: RuleConfig): Required<RuleConfig> {
@@ -487,7 +488,7 @@ function maybeSpawnWeather(state: GameState, rng: Rng, events: GameEvent[]): voi
   if (!cells.length) return;
   const kind = candidates[Math.min(candidates.length - 1, Math.floor(rng() * candidates.length))];
   const cell = cells[Math.min(cells.length - 1, Math.floor(rng() * cells.length))];
-  const weather: WeatherState = { kind, cell };
+  const weather: WeatherState = { kind, cell, turnsLeft: WEATHER_DURATION_TURNS };
   state.weathers.push(weather);
   events.push({ type: 'weather-spawn', weather });
 }
@@ -501,7 +502,14 @@ function nextPlayer(state: GameState, events: GameEvent[], rng: Rng): void {
   } while (state.standings.includes(currentPlayer(state).color));
   state.phase = 'await-roll';
   events.push({ type: 'turn', color: state.players[state.turn].color });
+  // 一次换人只结算一个实际回合。先为旧天气计时，再刷新，避免新天气少算一回合。
+  for (const weather of state.weathers) {
+    weather.turnsLeft -= 1;
+    if (weather.turnsLeft === 0) events.push({ type: 'weather-expire', weather });
+  }
+  // 刷新时暂时保留刚到期的种类和位置，避免同一次换人时原地重生。
   maybeSpawnWeather(state, rng, events);
+  state.weathers = state.weathers.filter(w => w.turnsLeft > 0);
 }
 
 function endRace(state: GameState, events: GameEvent[]): void {

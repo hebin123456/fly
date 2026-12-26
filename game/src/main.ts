@@ -195,7 +195,9 @@ function handleEvents(events: GameEvent[], before: GameState, after: GameState):
       addLog(ev.color, `${esc(nameOf(pl))} 让 4 架飞机全部到达终点，获胜！`, 'big');
     } else if (ev.type === 'weather-spawn') {
       const wm = WEATHER_META[ev.weather.kind];
-      addLog(null, `天气：外圈 <b>ring-${ev.weather.cell}</b> 出现了「${wm.name}」`);
+      addLog(null, `外圈第 ${ev.weather.cell} 格出现「${wm.name}」，持续 ${ev.weather.turnsLeft} 回合`);
+    } else if (ev.type === 'weather-expire') {
+      addLog(null, `外圈第 ${ev.weather.cell} 格的「${WEATHER_META[ev.weather.kind].name}」无人踩中，已消失`);
     }
   }
 }

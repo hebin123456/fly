@@ -28,6 +28,8 @@ export interface WeatherState {
   kind: WeatherKey;
   /** 外圈格号 1..52 */
   cell: number;
+  /** 含当前回合，连投不扣减 */
+  turnsLeft: number;
 }
 
 export interface SeatConfig {
@@ -166,6 +168,7 @@ export type GameEvent =
   | { type: 'resign'; seat: ColorKey; winner: ColorKey | null }
   | { type: 'win'; color: ColorKey }
   | { type: 'weather-spawn'; weather: WeatherState }
+  | { type: 'weather-expire'; weather: WeatherState }
   | { type: 'weather-rain'; weather: MoveWeather; color: ColorKey }
   | { type: 'weather-typhoon'; weather: MoveWeather; color: ColorKey }
   | { type: 'weather-thunder'; weather: MoveWeather; color: ColorKey };

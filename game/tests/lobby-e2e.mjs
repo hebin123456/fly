@@ -1516,12 +1516,12 @@ try {
   const first = core.rollDice(initial, six).state;
   const launched = core.applyMove(first, first.legalMoves[0], six).state;
   const rolled = core.rollDice(launched, six).state;
-  const replay = async state => {
+  const replay = async (state, startedAt = Date.now()) => {
     await flight.js(`(() => {
       const lobby = window.__fxq.lobby();
       window.picks = [];
       lobby.action = async (action, body) => { window.picks.push({action, ...body}); return {}; };
-      const room = { started: true, startedAt: Date.now(), table: 1, mySeat: 'yellow', seats: {}, state: ${JSON.stringify(state)} };
+      const room = { started: true, startedAt: ${startedAt}, table: 1, mySeat: 'yellow', seats: {}, state: ${JSON.stringify(state)} };
       lobby.opts.onRoom(room, [], lobby);
     })()`);
   };
@@ -1557,6 +1557,16 @@ try {
   await sleep(760);
   check('场上飞机淋雨时提示暂停，出新飞机仍需本人确认', await flight.js(`!window.picks.length &&
     document.querySelector('#move-hint').textContent.includes('下雨') && !!document.querySelector('[data-move="launch"]')`));
+  const weatherGame = core.createGame(initial.players, { launch: 'six-only', weathers: ['rain'] });
+  const weatherStart = Date.now();
+  let weatherState = weatherGame;
+  const counts = [];
+  for (let i = 0; i < 4; i++) {
+    weatherState = core.rollDice(weatherState, () => i === 0 ? 0 : .5).state;
+    await replay(weatherState, weatherStart);
+    counts.push(await flight.js(`document.querySelector('#fx-weather .weather-turns')?.textContent ?? '-'`));
+  }
+  check('手机天气角标随换人从 3 递减至消失', counts.join() === '3,2,1,-', counts);
   check('手机棋盘无溢出或脚本错误', !flight.logs.length && await flight.js('document.documentElement.scrollWidth <= innerWidth'), flight.logs);
   await flight.close();
 
@@ -1574,6 +1584,7 @@ try {
     await pilot.click(selector);
     check(`房主选择 ${value} 后同步给客端`, !!await second.waitFor(value, `document.querySelector('${selector}:disabled')?.ariaPressed === 'true'`, 3000));
   }
+  check('开局设置提示天气有效期', await pilot.js(`document.querySelector('[data-rule-group="weathers"] .tbl-rule-name').textContent.includes('3 回合无人踩中自动消失')`));
   check('手机规则卡图标加载且无横向溢出', await pilot.js(`[...document.querySelectorAll('.tbl-opt')].every(el =>
     el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth && el.querySelector('img').naturalWidth > 0)`));
   await pilot.js(`document.querySelector('.tbl-rules-box').scrollIntoView({block:'center'})`);

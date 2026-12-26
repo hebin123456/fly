@@ -1,3 +1,4 @@
+import { WEATHER_DURATION_TURNS } from '../core';
 import type { RuleDef } from './table-lobby';
 
 function icon(shape: string): string {
@@ -33,7 +34,7 @@ export const flightRules: RuleDef[] = [
     ],
   },
   {
-    key: 'weathers', label: '天气', desc: '可多选 · 仅在外圈出现，踩中即消失', type: 'multi',
+    key: 'weathers', label: '天气', desc: `${WEATHER_DURATION_TURNS} 回合无人踩中自动消失，连投不另计。可多选，仅在外圈出现，踩中即生效。`, type: 'multi',
     options: [
       { value: 'rain', label: '下雨', desc: '暂停一回合',
         icon: icon(cloud('#66b9ef') + '<path d="m14 35-3 6m14-6-3 8m14-8-3 6" stroke="#2682d0" stroke-width="4"/>') },

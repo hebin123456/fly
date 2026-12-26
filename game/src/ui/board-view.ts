@@ -6,6 +6,7 @@ import {
   DOOR_POS,
   FINISH_POS,
   RING_SPOTS,
+  U,
   cellOfPos,
   isRingPos,
   moveLegs,
@@ -225,7 +226,7 @@ export class BoardView {
   // ------------------------------------------------------------ 天气绘制
   private drawWeather(weathers: WeatherState[]): void {
     const sig = weathers
-      .map((w) => `${w.kind}:${w.cell}`)
+      .map((w) => `${w.kind}:${w.cell}:${w.turnsLeft}`)
       .sort()
       .join('|');
     if (sig === this.weatherSig) return;
@@ -239,9 +240,19 @@ export class BoardView {
         class: `weather weather-${w.kind}`,
         'data-kind': w.kind,
         'data-cell': w.cell,
-        transform: `translate(${x.toFixed(2)},${(y - 1.5).toFixed(2)}) scale(0.66)`,
+        transform: `translate(${x} ${y})`,
       });
-      g.append(svgEl('circle', { r: 11.5, fill: '#ffffff', 'fill-opacity': 0.38 }), buildWeatherArt(w.kind));
+      const art = buildWeatherArt(w.kind);
+      art.setAttribute('transform', 'scale(.8)');
+      g.append(svgEl('circle', { r: 10, fill: '#ffffff', 'fill-opacity': 0.65 }), art);
+      // 长方格的角标沿长边摆放，转角格则朝三角形的直角摆放。
+      const dx = x - Math.round(x / U) * U, dy = y - Math.round(y / U) * U;
+      const offset = Math.abs(dx) < 1 ? '16 0' : Math.abs(dy) < 1 ? '0 -16' : `${6 * Math.sign(dx)} ${6 * Math.sign(dy)}`;
+      const badge = svgEl('g', { class: 'weather-turns', transform: `translate(${offset})` });
+      const count = svgEl('text', { 'text-anchor': 'middle', y: 4.5, fill: 'white', 'font-size': 13, 'font-weight': 800 });
+      count.textContent = String(w.turnsLeft);
+      badge.append(svgEl('circle', { r: 8, fill: w.turnsLeft === 1 ? '#b6450b' : '#183956', stroke: 'white', 'stroke-width': 1.5 }), count);
+      g.append(badge);
       this.weatherLayer.append(g);
     }
   }
