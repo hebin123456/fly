@@ -392,7 +392,8 @@ function aiChoose(color, difficulty) {
 // ---------------------------------------------------------------- 房主中继
 function publish() {
   if (!isHost || !st) return;
-  void lobby.action('publish', { views: { _spec: st, red: st, blue: st } });
+  // 明棋各座位共享公开视图，避免在同一个请求里重复上传。
+  void lobby.action('publish', { views: { _spec: st } });
 }
 
 /** 认输：本局判负，对方获胜 */

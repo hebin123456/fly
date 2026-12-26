@@ -58,6 +58,12 @@ npm run room-server  # 本地完整站点 http://127.0.0.1:5123/
 
 构建时会压缩内联脚本和样式。共享大厅、军棋模块、二维码和飞行棋脚本使用带内容哈希的地址。发布时需包含完整的 `dist/assets/` 和 `dist/fly/assets/`，旧的 `dist/shared/` 地址保留兼容。HTML 通过 ETag 验证版本，桌况始终从服务器获取。网络较慢时，同一页的桌况轮询不会并发积压。
 
+### 慢网下的操作反馈
+
+坐下和开局会立即显示等待状态。邀请链接直接请求入座，满桌或开局后在同一次请求中转为观战，仍需通过密码校验。五子棋和黑白棋会临时画出带虚线圈的待确认棋子，服务端确认后才计入棋谱，失败时撤掉预览。
+
+中继游戏的 `publish` 和 `intent` 可以用 `ackOnly` 请求精简回执。明棋只上传一份公共视图。军棋仍保留各座位独立视图，服务端通过 `gzipPublish` 告知房主可以压缩上传较大快照。浏览器缺少压缩支持时仍发送 JSON。反向代理需透传请求的 `Content-Encoding`，并及时转发 SSE 事件。更新时同时发布前端产物和 `deploy/fly/server.mjs`。
+
 ### 线上部署（NAS Docker）
 
 已部署到绿联 NAS 的 `fly-chess` 容器：<https://fly.hebin.me>（内网 `http://192.168.188.102:10005`）。
@@ -235,7 +241,7 @@ game/
   - `POST /api/tables/:game/:id/action`：`sit-seat / stand / set-ai / set-rules / set-password / start / again / leave / close`；auth 游戏另有 `roll / move`；relay 游戏另有 `publish`（房主上传各座位视图 `views`）/ `intent`（入座玩家发送操作意图，仅房主与发起端收到操作内容）；手柄还有 `control-kick`（房主/座位主人断开手柄；手柄调用 `leave` 仅解除绑定不释放座位）。
   - `POST /api/tables/:game/:id/control/pair`（`{token}`，已入座玩家生成 6 位一次性配对码，2 分钟有效 / 重新生成作废旧码，返回 `{code, path, expiresAt, origin?}`）、`POST /api/tables/:game/:id/control/claim`（`{code, name?}` 换取绑定到同一座位的控制器 token，返回 `{token, controllerId, room}`）；`publicTable` 增加 `isController / controllerSeat / controllers[{id,name,seat,connected}]`，`seats[].connected` 与掉线判定按「主 token 或任一手柄在线」；`CONTROL_CODE_TTL_MS`、`PUBLIC_ORIGIN` 可用环境变量覆盖。
 - **房主与离开**：房主离开未开局桌子时自动移交给下一位入座玩家；auth 游戏对局中离开会把座位转成电脑、对局继续；relay 游戏对局中房主离开则整桌关闭并通知所有人（因为房主是权威）。
-- **通用大厅 `TableLobby`**：渲染 10 桌列表（每 4 秒刷新）、昵称、桌子面板（座位、电脑难度、规则、开始、二维码/邀请链接、密码、离开）；`?table=N` 自动进桌（有密码弹框，已开局自动转观战），sessionStorage 续座；动作响应只更新大厅自己的 `room`，对局状态统一由 SSE 推送，避免动画重复。
+- **通用大厅 `TableLobby`**：渲染 10 桌列表（每 4 秒刷新）、昵称、桌子面板（座位、电脑难度、规则、开始、二维码/邀请链接、密码、离开）；`?table=N` 自动进桌（有密码弹框，已开局自动转观战），sessionStorage 续座；开局、服务端判定的走子和掷骰可通过 HTTP 回执或 SSE 先到的消息更新，按桌子版本去重。房主中继仍以房主确认后的视图为准。
 - **本地调试**：`npm run build && npm run room-server`（等价于 `DIST_DIR=dist PORT=5123 node ../deploy/fly/server.mjs`），打开 `http://127.0.0.1:5123/`。
 - **测试**见上方测试章节。
 - **计时与掉线接管**：服务端常量 `TURN_LIMIT_MS`（默认 60000）、`OFFLINE_TAKEOVER_MS`（默认 60000）、`DISCONNECT_GRACE_MS`（未开局断线释放座位，默认 120000），可通过环境变量覆盖（测试用短值）。`publicTable` 新增 `turnLimitMs / offlineTakeoverMs / turnDeadline`（auth 游戏）以及每个真人座位的 `connected / auto / autoReason`；SSE 断开时：对局中真人座位超过接管时间 → 标记 `auto`（座位保留），auth 游戏服务端 AI 代走、relay 游戏由房主端 AI 代走；重连 SSE（同一 token）→ 清除 `auto` 并广播，控制权交还（auth 重新开始 1 分钟计时）；对局中每步人类回合超时 → 电脑自动代走一步（飞行棋会连续完成该回合），控制权仍在玩家手里。

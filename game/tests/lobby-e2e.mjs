@@ -232,7 +232,12 @@ try {
     }))()`);
     check(`${g} 空桌都可坐下，说明首位坐下者为房主`, cardsInfo.sit === 10 && cardsInfo.hero.includes('房主'), JSON.stringify(cardsInfo).slice(0, 200));
     await page.js(`(() => { const i = document.getElementById('tbl-name'); if (i) { i.value = '测试员'; i.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
-    await page.click('[data-tbl-sit="1"]');
+    const joining = await page.js(`(() => {
+      const button = document.querySelector('[data-tbl-sit="1"]');
+      button.click();
+      return button.disabled && button.getAttribute('aria-busy') === 'true';
+    })()`);
+    if (g === 'gomoku') check('坐下立即显示等待状态并阻止重复点击', joining === true);
     const inRoom = await page.waitFor(`${g} 进入第 1 桌`, `!!document.querySelector('#tbl-start')`);
     check(`${g} 点坐后进入桌内面板`, !!inRoom);
     await page.waitFor(`${g} 按需载入邀请二维码`, `!!document.querySelector('#tbl-qr svg')`, 5000);
@@ -259,7 +264,28 @@ try {
       const before = await page.js(`document.getElementById('view-game').classList.contains('hidden')`);
       check('开局前处于大厅视图', before === true);
     }
-    await page.click('#tbl-start');
+    if (g === 'gomoku') {
+      // 暂存推送，确保开局和落子都能单靠 HTTP 回执完成。之后按序放回，检查没有重复驱动棋盘。
+      const starting = await page.js(`(() => {
+        const lobby = window.__bg.lobby(), es = lobby.es;
+        const apply = es.onmessage, receive = lobby.opts.onRoom, queue = [], frames = [];
+        lobby.opts.onRoom = (room, events, ctrl) => {
+          frames.push(room.version);
+          receive(room, events, ctrl);
+        };
+        es.onmessage = e => queue.push(e);
+        window.flushFrames = () => {
+          es.onmessage = apply;
+          queue.forEach(e => apply(e));
+          lobby.opts.onRoom = receive;
+          return queue.length >= 2 && frames.length === new Set(frames).size && frames.every((v,i) => !i || v > frames[i-1]);
+        };
+        const button = document.getElementById('tbl-start');
+        button.click();
+        return button.disabled && button.getAttribute('aria-busy') === 'true';
+      })()`);
+      check('开局等待期间不重复提交', starting === true);
+    } else await page.click('#tbl-start');
 
     if (g !== 'fly') {
       const visible = await page.waitFor(g + ' 立体棋盘', "document.querySelector('.board-depth')?.offsetWidth > 0");
@@ -290,7 +316,23 @@ try {
       check(`${g} 开局显示棋盘`, !!ready);
       if (g === 'gomoku') {
         const pt = await boardPoint(page, 7, 7);
+        const preview = await page.js(`(async () => {
+          const lobby = window.__bg.lobby(), action = lobby.action;
+          let fail, count = 0;
+          lobby.action = () => { count++; return new Promise(resolve => { fail = resolve; }); };
+          const canvas = document.querySelector('#board-box canvas');
+          const fire = () => canvas.dispatchEvent(new MouseEvent('click', {clientX:${pt.x}, clientY:${pt.y}}));
+          fire(); fire();
+          const pending = canvas.getAttribute('aria-busy') === 'true' && !window.__bg.room().state.moves.length;
+          lobby.action = action;
+          fail(null);
+          await Promise.resolve();
+          return pending && count === 1 && !canvas.hasAttribute('aria-busy') && !window.__bg.room().state.moves.length;
+        })()`);
+        check('落子预览不提前记谱，连点只提交一次，失败后可重试', preview === true, JSON.stringify(preview));
         await page.mouse(pt.x, pt.y);
+        const confirmed = await page.waitFor('回执直接确认落子', 'window.__bg.room()?.state?.board[7][7] === 1', 3000);
+        check('推送延迟时回执直接确认落子，迟到的开局与落子不重复生效', !!confirmed && await page.js('window.flushFrames()') === true);
         const placed = await page.waitFor('五子棋落子+电脑应手', `window.__bg.room()?.state?.moves?.length >= 2 && window.__bg.room().state.board[7][7] === 1`, 10000);
         check('五子棋真实点击落子，电脑随后应手', !!placed, await page.js(`JSON.stringify(window.__bg.room()?.state?.moves?.length)`));
       } else {
@@ -1373,13 +1415,16 @@ try {
   check('五子棋对方同意悔棋：撤回黑方上一手与白方应手', !!undoAccepted);
 
   // 重新落一子后黑方认输 → 白方获胜并出复盘
+  await gmA.js("window.beforeMoveButton = document.getElementById('btn-resign'); true");
   await gmA.mouse(aPt.x, aPt.y);
   await gmB.waitFor('白方收到黑棋（认输前）', `window.__bg.room()?.state?.moves?.length === 1 && window.__bg.room().state.board[7][7] === 1`, 6000);
   await gmA.js(`document.getElementById('btn-resign').click()`);
   await sleep(80);
+  const sameResign = await gmA.js("window.beforeMoveButton === document.getElementById('btn-resign') && window.beforeMoveButton.dataset.armed === '1'");
   await gmA.js(`document.getElementById('btn-resign').click()`);
   const resignA = await gmA.waitFor('黑方认输结束', `(() => { const s = window.__bg.room()?.state; return !!s && s.finished === true && s.winner === 'white' && s.resignedBy === 'black'; })()`, 4000);
   const resignB = await gmB.waitFor('白方收到认输结果', `(() => { const s = window.__bg.room()?.state; return !!s && s.finished === true && s.winner === 'white'; })()`, 4000);
+  check('普通落子不重建认输按钮', sameResign);
   check('五子棋双人认输：白方收到结果并获胜', !!resignA && !!resignB);
   const gBReplayBtn = await gmB.waitFor('白方出现复盘按钮', `!!document.getElementById('btn-replay')`, 3000);
   await gmB.js(`document.getElementById('btn-replay').click()`);

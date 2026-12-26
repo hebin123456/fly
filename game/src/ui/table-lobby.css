@@ -186,6 +186,7 @@
 .tbl-card-acts { display: inline-flex; gap: 6px; flex: 0 0 auto; }
 
 .tbl-btn {
+  touch-action: manipulation;
   border: 1.5px solid var(--tbl-line);
   background: #fff;
   color: #33475b;
@@ -199,6 +200,7 @@
 }
 .tbl-btn:hover { border-color: var(--tbl-accent); background: #f6fbff; transform: translateY(-1px); }
 .tbl-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.tbl-btn[aria-busy=true] { opacity: .85; cursor: progress; }
 .tbl-btn.primary {
   border-color: transparent;
   color: #fff;

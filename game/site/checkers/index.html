@@ -489,9 +489,8 @@ function aiChoose(color, difficulty) {
 // ---------------------------------------------------------------- 房主中继
 function publish() {
   if (!isHost || !st) return;
-  const views = { _spec: st };
-  for (const s of playersOf(st)) views[s] = st;
-  void lobby.action('publish', { views });
+  // 明棋各座位共享公开视图，避免在同一个请求里重复上传。
+  void lobby.action('publish', { views: { _spec: st } });
 }
 
 function onIntent(seat, intent) {

@@ -55,6 +55,7 @@ export interface TableRoom {
   table: number;
   version: number;
   publishSeq?: number;
+  gzipPublish?: boolean;
   isHost: boolean;
   isController?: boolean;
   controllerSeat?: string | null;
@@ -145,6 +146,7 @@ export class TableLobby {
   private aiDiff: Record<string, string> = {};
   private publishSeq = 0;
   private joining = false;
+  private startingToken: string | null = null;
   private pendingPass: { tableId: number; watch: boolean; autoWatch: boolean; error: string } | null = null;
   private passDraft = '';
   private qrCache: { url: string; html: string } | null = null;
@@ -279,11 +281,10 @@ export class TableLobby {
       const room = await this.tryResume(saved.table, saved.token);
       if (room) return;
     }
-    this.renderHome();
-    // ③ 邀请链接 ?table=N：自动坐下（坐满 / 已开局则观战）
-    if (joinInvite && Number.isInteger(qt) && qt >= 1 && qt <= 10) {
-      await this.sit(qt, false, true);
-    }
+    // 邀请链接直接请求入座，不让桌子列表占用同一条慢速连接。
+    const invited = joinInvite && Number.isInteger(qt) && qt >= 1 && qt <= 10;
+    this.renderHome(invited);
+    if (invited) await this.sit(qt, false, true);
   }
 
   private async tryResume(table: number, token: string): Promise<TableRoom | null> {
@@ -664,7 +665,7 @@ export class TableLobby {
   }
 
   async refreshTables(): Promise<void> {
-    if (this.room || this.refreshing) return;
+    if (this.room || this.refreshing || this.joining) return;
     this.refreshing = true;
     try {
       const boot = window as Window & { __firstTables?: Promise<Response | null> };
@@ -676,7 +677,7 @@ export class TableLobby {
       const j = (await r.json()) as { tables?: TableSummary[] };
       if (!this.room && Array.isArray(j.tables)) {
         this.tables = j.tables;
-        this.paintGrid();
+        if (!this.joining) this.paintGrid();
       }
     } catch {
       const grid = this.opts.root.querySelector('#tbl-grid');
@@ -740,7 +741,7 @@ export class TableLobby {
   }
 
   // ------------------------------------------------------------ 渲染：主页（10 张桌子）
-  renderHome(): void {
+  renderHome(deferList = false): void {
     document.body.classList.remove('tbl-released');
     this.stopHomeTimer();
     this.closeEs();
@@ -793,7 +794,7 @@ export class TableLobby {
         <div id="tbl-grid" class="tbl-grid"><div class="tbl-empty">正在读取桌子…</div></div>
         ${rulesHtml ? `<section class="tbl-rules">${rulesHtml}</section>` : ''}
       </div>`;
-    void this.refreshTables();
+    if (!deferList) void this.refreshTables();
     this.homeTimer = window.setInterval(() => {
       if (!this.room && document.visibilityState === 'visible') void this.refreshTables();
     }, 4000);
@@ -804,14 +805,23 @@ export class TableLobby {
   async sit(tableId: number, watch: boolean, autoWatch = false): Promise<void> {
     if (this.joining || this.room) return;
     this.joining = true;
-    this.setMsg('');
+    const button = this.opts.root.querySelector<HTMLButtonElement>(
+      this.pendingPass?.tableId === tableId ? '#tbl-pass-form [type=submit]' : `[data-tbl-${watch ? 'watch' : 'sit'}="${tableId}"]`,
+    );
+    const label = button?.textContent;
+    if (button) {
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = '进入中…';
+    }
+    this.setMsg(button ? '' : `正在进入第 ${tableId} 桌…`);
     const password = this.pendingPass?.tableId === tableId ? this.passDraft.trim() : '';
     try {
       for (;;) {
         const r = await fetch(apiUrl(`api/tables/${this.opts.game}/${tableId}/sit`), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: this.playerName(), mode: watch ? 'watch' : 'sit', password }),
+          body: JSON.stringify({ name: this.playerName(), mode: watch ? 'watch' : 'sit', password, autoWatch: autoWatch || undefined }),
         });
         const j = (await r.json().catch(() => ({}))) as {
           token?: string; room?: TableRoom; error?: string; needPassword?: boolean; full?: boolean; started?: boolean;
@@ -822,13 +832,14 @@ export class TableLobby {
         }
         this.passDraft = '';
         if (j.needPassword) {
+          this.setMsg('');
           this.pendingPass = { tableId, watch, autoWatch, error: password ? j.error || '密码错误' : '' };
           this.renderHome();
           return;
         }
         this.pendingPass = null;
         if (!r.ok || !j.token || !j.room) {
-          this.setMsg(j.error || '进入桌子失败', 'err');
+          this.setMsg(j.error || (r.status >= 500 ? `服务器暂时不可用（${r.status}），请稍后重试` : '进入桌子失败'), 'err');
           this.renderHome();
           return;
         }
@@ -839,6 +850,15 @@ export class TableLobby {
       this.setMsg('无法连接服务器，请检查网络后重试', 'err');
     } finally {
       this.joining = false;
+      if (button?.isConnected) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        button.textContent = label ?? '';
+      }
+      if (!this.room) {
+        if (this.tables.length) this.paintGrid();
+        else void this.refreshTables();
+      }
     }
   }
 
@@ -884,6 +904,7 @@ export class TableLobby {
     if (this.tableId == null || !this.token) return;
     const es = new EventSource(apiUrl(`api/tables/${this.opts.game}/${this.tableId}/events?token=${encodeURIComponent(this.token)}`));
     this.es = es;
+    let snapshot = true;
     es.onmessage = (ev) => {
       if (es !== this.es) return;
       try {
@@ -893,12 +914,14 @@ export class TableLobby {
           this.handleClosed(String(events.find((e) => e.type === 'room-closed')?.reason ?? ''));
           return;
         }
-        if (data.room) this.applyRoom(data.room, events);
+        if (data.room) this.applyRoom(data.room, events, snapshot);
+        snapshot = false;
       } catch (err) {
         console.error('[table] 消息解析失败', err);
       }
     };
     es.onopen = () => {
+      snapshot = true;
       if (this.msgKind === 'err') this.setMsg('');
     };
     es.onerror = () => {
@@ -919,7 +942,11 @@ export class TableLobby {
     };
   }
 
-  private applyRoom(room: TableRoom, events: TableEvent[]): void {
+  private applyRoom(room: TableRoom, events: TableEvent[], snapshot = false): void {
+    // HTTP 与 SSE 谁先到谁更新。连接建立时的同版本空快照仍可能带有新的在线信息。
+    if (this.room && (room.version < this.room.version || (room.version === this.room.version && !snapshot))) return;
+    // 中继房主已经在本地走棋；自己的发布回声不能重复绘制或重置电脑的思考计时。
+    const echo = room.isHost && this.room?.startedAt === room.startedAt && events.length === 1 && events[0].type === 'state';
     const prevSeat = this.room?.mySeat ?? null;
     this.room = room;
     for (const ev of events || []) {
@@ -937,7 +964,7 @@ export class TableLobby {
       else this.renderPadModal();
     }
     if (this.controllerMode && room.started) void this.enterWakeLock();
-    this.opts.onRoom?.(room, events, this);
+    if (!echo) this.opts.onRoom?.(room, events, this);
   }
 
   private handleClosed(reason: string): void {
@@ -983,31 +1010,57 @@ export class TableLobby {
   async action(name: string, payload: Record<string, unknown> = {}): Promise<TableRoom | null> {
     if (!this.token || this.tableId == null) return null;
     const token = this.token;
+    const starting = name === 'start';
+    if (starting) {
+      if (this.startingToken === token) return null;
+      this.startingToken = token;
+      const button = this.opts.root.querySelector<HTMLButtonElement>('#tbl-start');
+      if (button) {
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        button.textContent = '开局中…';
+      }
+    }
     const startedAt = this.room?.startedAt;
     const publishSeq = name === 'publish' ? ++this.publishSeq : undefined;
+    const ackOnly = name === 'publish' || name === 'intent';
     try {
+      // 同步截取本手快照，再异步压缩；若上传完成顺序交换，服务器以 publishSeq 为准。
+      const json = JSON.stringify({ token, action: name, startedAt, publishSeq, ackOnly: ackOnly || undefined, ...payload });
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      let body: BodyInit = json;
+      if (name === 'publish' && this.room?.gzipPublish && json.length >= 2048 && typeof CompressionStream !== 'undefined') {
+        try {
+          const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
+          body = await new Response(stream).blob();
+          headers['Content-Encoding'] = 'gzip';
+        } catch { /* 浏览器不支持压缩时使用原始 JSON。 */ }
+        if (this.token !== token || this.room?.startedAt !== startedAt) return null;
+      }
       const r = await fetch(apiUrl(`api/tables/${this.opts.game}/${this.tableId}/action`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, action: name, startedAt, publishSeq, ...payload }),
+        method: 'POST', headers, body,
       });
-      const j = (await r.json().catch(() => ({}))) as { room?: TableRoom; error?: string };
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; room?: TableRoom; events?: TableEvent[]; error?: string };
       if (this.token !== token || !this.room) return null;
-      if (j.room && j.room.version < this.room.version) return this.room;
+      if (r.ok && ackOnly && j.ok) return this.room;
       if (!r.ok || !j.room) {
-        this.setMsg(j.error || '操作失败', 'err');
+        this.setMsg(j.error || (r.status >= 500 ? `服务器暂时不可用（${r.status}），请稍后重试` : '操作失败'), 'err');
         return null;
       }
+      if (j.room.version < this.room.version) return this.room;
       this.setMsg('');
-      // 只更新大厅自身状态；对局状态变化统一由 SSE 推送（避免动作响应与 SSE 重复驱动动画）
-      this.room = j.room;
-      this.renderTable();
-      this.updatePadBadge();
-      if (this.padOpen) this.renderPadModal();
+      if (j.room.version === this.room.version) return this.room;
+      // 仅使用带完整事件的回执或开局前的桌况。私有 intent 和旧版服务端的对局仍按 SSE 顺序处理。
+      if (!j.room.started || Array.isArray(j.events)) this.applyRoom(j.room, j.events ?? []);
       return j.room;
     } catch {
-      this.setMsg('网络错误，请稍后重试', 'err');
+      if (this.token === token) this.setMsg('网络错误，请稍后重试', 'err');
       return null;
+    } finally {
+      if (starting && this.startingToken === token) {
+        this.startingToken = null;
+        if (this.token === token && !this.room?.started) this.renderTable();
+      }
     }
   }
 
@@ -1178,6 +1231,7 @@ export class TableLobby {
       return;
     }
     if (room.started) {
+      if (this.opts.root.firstElementChild?.classList.contains('tbl-started')) return;
       // 对局中：页面通常会把大厅藏起来；这里只留一个简洁状态，避免误显示大厅
       this.opts.root.innerHTML = `<div class="tbl-started">第 ${room.table} 桌 · 对局进行中…</div>`;
       return;
@@ -1189,6 +1243,7 @@ export class TableLobby {
     const required = this.opts.game === 'checkers' ? cap : this.opts.minPlayers;
     const need = Math.max(0, required - occupied);
     const canStart = room.isHost && need === 0;
+    const starting = this.startingToken === this.token;
     const role = `${room.isHost ? '👑 房主' : '玩家'}${room.mySeat ? ` · 坐在 ${esc(this.seatLabel(room.mySeat))}` : ' · 观战中'} · 在线 ${room.online}`;
     const link = this.inviteLink();
     const passLine = room.hasPassword
@@ -1201,7 +1256,7 @@ export class TableLobby {
         </form>`
       : '';
     const startBox = room.isHost
-      ? `<button type="button" class="tbl-btn primary big" id="tbl-start" ${canStart ? '' : 'disabled'}>开始游戏</button>
+      ? `<button type="button" class="tbl-btn primary big" id="tbl-start" ${starting ? 'disabled aria-busy="true"' : canStart ? '' : 'disabled'}>${starting ? '开局中…' : '开始游戏'}</button>
          <span class="tbl-start-tip">${canStart ? '座位已就绪，点「开始游戏」开局；也可以继续等朋友或调整电脑。' : need > 0 ? `还差 ${need} 个座位（${cap} 座），可以点空位的「添加电脑」，或把邀请链接发给朋友。` : ''}</span>`
       : `<p class="tbl-wait">${room.mySeat ? '等待房主开始游戏…' : '你正在观战，等待房主开始游戏；也可以起身换一张桌子。'}</p>`;
 
@@ -1256,7 +1311,11 @@ export class TableLobby {
           </aside>
         </div>
       </div>`;
-    void this.renderQR(this.opts.root.querySelector('#tbl-qr'), link);
+    // 桌内按钮先显示，二维码留到首帧之后；换桌或已开局时不再计算。
+    const qr = this.opts.root.querySelector<HTMLElement>('#tbl-qr');
+    const render = () => { if (qr?.isConnected) void this.renderQR(qr, link); };
+    if (document.hidden) window.setTimeout(render, 0);
+    else requestAnimationFrame(() => window.setTimeout(render, 0));
   }
 
   // ------------------------------------------------------------ 点击分发

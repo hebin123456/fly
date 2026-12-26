@@ -112,7 +112,12 @@ let flipRaf = 0;
 let flipKey = '';
 let flipCount = 0;
 let lastFlipMoveCount = -1;
-let pendingMove: TableRoom | null = null;
+let pendingMove: { room: TableRoom; r: number; c: number } | null = null;
+
+function clearPendingMove(): void {
+  pendingMove = null;
+  canvas.removeAttribute('aria-busy');
+}
 const forbiddenCache = new WeakMap<number[][], [number, number][]>();
 let hoverCell: [number, number] | null = null;
 let resizeObs: ResizeObserver | null = null;
@@ -399,6 +404,23 @@ function redraw(): void {
   replayMode = false;
   if (kind === 'gomoku') drawGomoku(side, room, room.state as GomokuState);
   else drawReversi(side, room, room.state as ReversiState);
+
+  // 只在主棋盘上预览已校验的落点，等待服务器确认后再翻子、计分或写入复盘。
+  if (pendingMove) {
+    const gomoku = kind === 'gomoku';
+    const { pad, cell } = gomoku ? gomokuGeom(side) : reversiGeom(side);
+    const pos = (i: number) => pad + (i + (gomoku ? 0 : .5)) * cell;
+    const x = pos(pendingMove.c), y = pos(pendingMove.r);
+    drawStone(x, y, room.mySeat === 'black' ? 1 : 2, cell * .4, .8);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, cell * .43, 0, 2 * Math.PI);
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function hasDepth(): boolean {
@@ -796,7 +818,7 @@ canvas.addEventListener('click', (ev) => {
   void onBoardClick(ev);
 });
 canvas.addEventListener('mousemove', (ev) => {
-  if (kind !== 'gomoku' || !isMyTurn(currentRoom)) {
+  if (pendingMove || kind !== 'gomoku' || !isMyTurn(currentRoom)) {
     if (hoverCell) {
       hoverCell = null;
       redraw();
@@ -842,12 +864,19 @@ async function onBoardClick(ev: MouseEvent): Promise<void> {
   }
   hoverCell = null;
   setMoveMsg('');
-  // 棋局由有序 SSE 帧更新，较晚到达的 HTTP 响应不能覆盖对方已落子的棋盘。
-  pendingMove = room;
+  const request = { room, r, c: col };
+  pendingMove = request;
+  canvas.setAttribute('aria-busy', 'true');
+  const sub = document.getElementById('sub-text');
+  if (sub) sub.textContent = '正在确认落子…';
+  redraw();
   const res = await lobby.action('move', { move: { r, c: col } });
-  if (pendingMove !== room) return;
-  pendingMove = null;
-  if (!res && currentRoom?.startedAt === room.startedAt) setMoveMsg('落子失败，请重试');
+  if (pendingMove !== request) return;
+  clearPendingMove();
+  if (currentRoom?.startedAt !== room.startedAt) return;
+  if (sub) sub.textContent = gameStatus(currentRoom).sub;
+  if (!res) setMoveMsg('落子未确认，请检查棋盘后重试');
+  redraw();
 }
 
 // ---------------------------------------------------------------- 对局视图
@@ -1081,7 +1110,7 @@ function bindActions(): void {
   document.getElementById('btn-replay')?.addEventListener('click', () => openReplay());
 }
 
-function updateGame(room: TableRoom): void {
+function updateGame(room: TableRoom, previous: TableRoom | null): void {
   if (!room.state) return;
   saveRecord(room);
   maybeStartFlipAnim(room);
@@ -1099,8 +1128,10 @@ function updateGame(room: TableRoom): void {
       kind === 'gomoku' ? gomokuSideInfo(room, room.state as GomokuState) : reversiSideInfo(room, room.state as ReversiState);
   }
   const actions = document.querySelector('.bg-actions');
-  if (actions) {
-    actions.innerHTML = actionsHtml(room);
+  // 普通落子不重建操作栏，否则迟到的推送会中断已经点过一次的认输确认。
+  const nextActions = actionsHtml(room);
+  if (actions && (!previous || actionsHtml(previous) !== nextActions)) {
+    actions.innerHTML = nextActions;
     bindActions();
   }
   canvas.style.cursor = isMyTurn(room) ? 'pointer' : 'default';
@@ -1109,7 +1140,7 @@ function updateGame(room: TableRoom): void {
 
 function leaveGameView(): void {
   closeReplay();
-  pendingMove = null;
+  clearPendingMove();
   gameRootEl.innerHTML = '';
   lobbyRootEl.classList.remove('hidden');
   currentRoom = null;
@@ -1127,7 +1158,7 @@ function leaveGameView(): void {
 function enterGame(room: TableRoom): void {
   if (!room.state) return;
   closeReplay();
-  pendingMove = null;
+  clearPendingMove();
   lastFlipMoveCount = -1;
   saveRecord(room);
   maybeStartFlipAnim(room);
@@ -1149,10 +1180,12 @@ function onLobbyRoom(room: TableRoom): void {
     if (showingGame) leaveGameView();
     return;
   }
-  if (pendingMove && (pendingMove.startedAt !== room.startedAt || pendingMove.state.moves.length !== room.state.moves.length)) {
-    pendingMove = null;
+  if (pendingMove && (pendingMove.room.startedAt !== room.startedAt || room.state.finished ||
+      pendingMove.room.state.moves.length !== room.state.moves.length)) {
+    clearPendingMove();
   }
   const prevStartedAt = enteredStartedAt;
+  const previous = currentRoom;
   currentRoom = room;
   if (!showingGame || prevStartedAt !== room.startedAt) {
     enteredStartedAt = room.startedAt;
@@ -1161,7 +1194,7 @@ function onLobbyRoom(room: TableRoom): void {
     enterGame(room);
     return;
   }
-  updateGame(room);
+  updateGame(room, previous);
 }
 
 // ---------------------------------------------------------------- 启动

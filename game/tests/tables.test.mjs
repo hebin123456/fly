@@ -3,6 +3,7 @@
  *   node tests/tables.test.mjs
  * 自动拉起 deploy/fly/server.mjs（DIST_DIR=game/dist，随机端口）。
  */
+import { gzipSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -222,6 +223,7 @@ try {
     r.body.room?.state?.size === 15 && Array.isArray(r.body.room.state.board) && r.body.room.state.turn === 'black',
   );
   const evStart = await sseG.wait((m) => m.events?.some((e) => e.type === 'start'));
+  check('开局回执携带与推送一致的事件和版本', r.body.seq === evStart?.seq && r.body.events?.[0]?.type === 'start');
   check('SSE 广播 start 事件', !!evStart && evStart.room.started === true);
   r = await act('gomoku', 1, h1, 'set-rules', { rules: { renju: false } });
   check('开局后不能改规则', r.status === 409);
@@ -231,6 +233,7 @@ try {
   r = await act('gomoku', 1, h1, 'move', { move: { r: 7, c: 7 } });
   check('黑方落子成功', r.status === 200 && r.body.room?.state?.turn === 'white' && r.body.room?.state?.board?.[7]?.[7] === 1);
   const evMove = await sseG.wait((m) => m.events?.some((e) => e.type === 'move' && e.r === 7 && e.c === 7));
+  check('落子回执与推送匹配', r.body.seq === evMove?.seq && JSON.stringify(r.body.events) === JSON.stringify(evMove?.events));
   check('SSE 把落子广播给同桌', !!evMove && evMove.room.state.turn === 'white');
   const stG = await stateOf('gomoku', 1, g1);
   check('白方读取到最新棋盘', stG.room?.state?.board?.[7]?.[7] === 1 && stG.room.state.turn === 'white');
@@ -278,6 +281,10 @@ try {
   r = await sit('gomoku', 2, { name: '观众', mode: 'watch', password: '2468' });
   const w2 = r.body.token;
   check('观众入座 mySeat 为空', r.status === 200 && r.body.room?.mySeat === null && r.body.room?.isHost === false);
+  r = await sit('gomoku', 2, { autoWatch: true });
+  check('自动转观战仍检查密码', r.status === 403 && r.body.needPassword);
+  r = await sit('gomoku', 2, { autoWatch: true, password: '2468' });
+  check('满桌邀请一次请求即可观战', r.status === 200 && r.body.room.mySeat === null && !r.body.room.isHost);
   await act('gomoku', 2, h2, 'set-password', { password: '12345678901234567890' });
   r = await sit('gomoku', 2, { mode: 'watch', password: '12345678901234567890x' });
   check('超长输入不能截断后匹配桌子密码', r.status === 403);
@@ -404,6 +411,18 @@ try {
   });
   check('房主发布分座位视图', r.status === 200);
   check('房主发布响应不附加暗棋底牌', !r.body.room.hostState);
+  const postCompressed = data => fetch(BASE + '/api/tables/army/1/action', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
+    body: gzipSync(JSON.stringify(data)),
+  });
+  const publication = {
+    token: ha, action: 'publish', ackOnly: true, publishSeq: 3, hostState: { secret: '完整棋盘' },
+    views: { _spec: { tag: 'spec' }, red: { tag: 'red' }, black: { tag: 'black' } },
+  };
+  const ack = await (await postCompressed(publication)).json();
+  check('压缩发布只返回确认，不重复下发棋盘', ack.ok && !ack.room && Object.keys(ack).length === 2);
+  check('压缩发布仍校验房主身份', (await postCompressed({ ...publication, token: ga, publishSeq: 4 })).status === 403);
+  check('解压后的快照仍受请求大小限制', (await postCompressed({ ...publication, hostState: 'a'.repeat(800001) })).status === 400);
   const watchStream = await openSse('army', 1, wa);
   const hostStream = await openSse('army', 1, ha);
   await act('army', 1, ga, 'intent', { intent: { type: 'swap', a: 11, b: 13 } });
@@ -416,7 +435,7 @@ try {
   check('黑方只看到 black 视图', vg.room?.state?.tag === 'black');
   check('观战者看到 _spec 视图', vw.room?.state?.tag === 'spec');
   check('乱序发布不覆盖新局面，完整布阵只有房主能恢复',
-    vh.room.hostState?.secret === '完整棋盘' && vh.room.publishSeq === 2 && !vg.room.hostState && !vw.room.hostState);
+    vh.room.hostState?.secret === '完整棋盘' && vh.room.publishSeq === 3 && !vg.room.hostState && !vw.room.hostState);
   const pair = await api('POST', '/api/tables/army/1/control/pair', { token: ha });
   const pad = await api('POST', '/api/tables/army/1/control/claim', { code: pair.body.code });
   const padRoom = (await stateOf('army', 1, pad.body.token)).room;
