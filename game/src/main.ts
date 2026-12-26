@@ -3,6 +3,8 @@ import './ui/table-lobby.css';
 import {
   CLOCKWISE,
   FINISH_POS,
+  FLY_ROLL_MS,
+  FLY_TURN_PAUSE_MS,
   LANE_JUMP_POS,
   RUNWAY_CROSS_LANE,
   RUNWAY_END_POS,
@@ -33,6 +35,7 @@ import {
   WEATHER_META,
   labelOfPlayer,
   planeSvg,
+  sleep,
 } from './ui/meta';
 import { flightRules } from './ui/flight-rules';
 import { mountTableLobby } from './ui/table-lobby';
@@ -75,6 +78,7 @@ let roomInfo: TableRoom | null = null;
 let lastRules: RuleConfig = { launch: 'six-only', weathers: [], stack: false };
 let session = 0; // 每次进入对局 / 退出自增，用来作废仍在进行中的异步流程
 let busy = false;
+let handoff: ColorKey | null = null;
 let gameStartTs = 0;
 let enteredStartedAt = 0;
 
@@ -328,13 +332,18 @@ function refresh(): void {
 
   // 回合标题
   turnName.textContent = over ? '本局结束' : human ? '你的回合' : `${name} 的回合`;
-  turnDot.style.background = meta.css;
-  turnDot.style.boxShadow = `0 0 0 4px ${hexToRgba(meta.css, 0.24)}`;
+  const turnColor = handoff ? COLOR_META[handoff].css : meta.css;
+  turnDot.style.background = turnColor;
+  turnDot.style.boxShadow = `0 0 0 4px ${hexToRgba(turnColor, 0.24)}`;
 
   let sub = '';
   if (game.phase === 'await-roll') sub = human ? (busy || roomPending ? '掷骰中…' : '点击「掷骰子」') : '正在思考…';
   else if (game.phase === 'await-move') sub = human ? (busy || roomPending ? '移动中…' : '选择要移动的飞机') : '正在选择走法…';
   else sub = game.winner ? `${COLOR_META[game.winner].name}获胜` : '对局结束';
+  if (handoff) {
+    turnName.textContent = `${COLOR_META[handoff].name}掷出 ${game.dice} 点`;
+    sub = human ? '接下来轮到你' : `接下来轮到${name}`;
+  }
   turnSub.textContent = sub;
 
   if (game.sixStreak >= 2 && !over) {
@@ -351,7 +360,8 @@ function refresh(): void {
   const actorAuto = !!actorSeat && actorSeat.kind === 'human' && actorSeat.auto === true;
   const actorOffline = !!actorSeat && actorSeat.kind === 'human' && !actorAuto && actorSeat.connected === false;
   const waitLabel = actorAuto ? '电脑代打中…' : actorOffline ? '对方掉线，等待重连…' : '等待其他玩家';
-  if (over) btnRoll.textContent = '对局结束';
+  if (handoff) btnRoll.textContent = '换人中…';
+  else if (over) btnRoll.textContent = '对局结束';
   else if (game.phase === 'await-roll') btnRoll.textContent = human ? (busy || roomPending ? '掷骰中…' : '掷骰子') : waitLabel;
   else btnRoll.textContent = human ? `掷出 ${game.dice} 点` : waitLabel;
   dice.setEnabledLook(canRoll);
@@ -363,7 +373,7 @@ function refresh(): void {
     const w = COLOR_META[game.winner];
     turnFloat.innerHTML = `<span class="dot" style="background:${w.css}"></span>本局结束`;
   } else {
-    const label = human ? '轮到你' : `${name}${game.phase === 'await-move' ? ' 走子中' : ' 思考中'}…`;
+    const label = handoff ? sub : human ? '轮到你' : `${name}${game.phase === 'await-move' ? ' 走子中' : ' 思考中'}…`;
     turnFloat.innerHTML = `<span class="dot${human ? ' mine' : ''}" style="background:${meta.css}"></span>${esc(label)}`;
   }
 
@@ -456,7 +466,7 @@ function onDeviceMotion(ev: DeviceMotionEvent): void {
     mag = Math.hypot(dx, dy, dz) * 2.4; // 用相邻采样差近似抖动强度
   }
   const now = performance.now();
-  if (mag < 13 || now - shakeLastAt < 1100) return;
+  if (busy || roomPending || mag < 13 || now - shakeLastAt < 1100) return;
   shakeLastAt = now;
   try {
     navigator.vibrate?.(25);
@@ -569,6 +579,8 @@ function resetSession(): void {
   gameBoard.reset();
   session += 1;
   busy = false;
+  handoff = null;
+  dice.setFace(null);
   roomPending = false;
   window.clearTimeout(autoMoveTimer);
   moveOptions.replaceChildren();
@@ -602,7 +614,7 @@ function enterRoomGame(room: TableRoom): void {
   viewLobby.classList.add('hidden');
   viewGame.classList.remove('hidden');
   ruleChip.textContent = ruleChipText(lastRules);
-  dice.setFace(game.dice, COLOR_META[currentPlayer(game).color].css);
+  dice.setFace(game.dice, COLOR_META[game.diceColor ?? currentPlayer(game).color].css);
   const roomWx = WEATHER_KEYS.filter((k) => (lastRules.weathers ?? []).includes(k));
   addLog(null, `桌子 ${room.table} 对局开始！落在本色格跳 4 格（直道门口不跳），航道只击落与直道交汇格，直道须刚好到达；1 撞 2、2 撞 3 同归于尽，1 撞 3 撞不过。`);
   addLog(null, `叠子编队：${lastRules.stack ? '开启' : '关闭'}${roomWx.length ? `；天气：${roomWx.map((k) => WEATHER_META[k].name).join('、')}` : '；天气未开启'}。`);
@@ -642,29 +654,36 @@ async function drainRoomQueue(): Promise<void> {
       const next = msg.room.state as GameState | null;
       if (!cur || !next) continue;
       const evs = msg.events;
-      const fast = roomQueue.length > 3 || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const catchingUp = roomQueue.length > 3 || document.hidden;
+      const fast = catchingUp || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const move = evs.find(e => e.type === 'move');
       const roll = evs.find(e => e.type === 'roll');
       if (roll) {
         if (fast) dice.setFace(roll.dice, COLOR_META[roll.color].css);
         else {
           refresh();
-          await dice.roll(roll.dice, COLOR_META[roll.color].css, scaled(600));
-          if (session !== mySession) {
-            if (game) dice.setFace(game.dice, COLOR_META[currentPlayer(game).color].css);
-            return;
-          }
+          await dice.roll(roll.dice, COLOR_META[roll.color].css, scaled(FLY_ROLL_MS));
+          if (session !== mySession) return;
         }
       } else if (move && !fast) {
         gameBoard.clearChoices();
         await gameBoard.animateMove(cur, move.move);
         if (session !== mySession) return;
-      } else if (!evs.length && next.dice !== cur.dice) {
-        dice.setFace(next.dice, COLOR_META[currentPlayer(next).color].css);
+      } else if (!evs.length && (next.dice !== cur.dice || next.diceColor !== cur.diceColor)) {
+        dice.setFace(next.dice, COLOR_META[next.diceColor ?? currentPlayer(next).color].css);
       }
       handleEvents(evs, cur, next);
       game = next;
+      // 先把上一手的点数和棋盘落点展示完整。只暂停真实换人，连投和重连快照直接继续。
+      const previous = roll ?? move;
+      const changed = previous && next.phase === 'await-roll' && previous.color !== currentPlayer(next).color;
+      handoff = changed && !catchingUp && !document.hidden && roomQueue.length <= 3 ? previous.color : null;
       renderGame();
+      if (handoff) {
+        await sleep(scaled(FLY_TURN_PAUSE_MS));
+        if (session !== mySession) return;
+        handoff = null;
+      }
       if (next.phase === 'game-over') {
         gameBoard.clearChoices();
         roomQueue = [];

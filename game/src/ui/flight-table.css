@@ -148,7 +148,6 @@
 @media (max-width: 560px) {
   #view-game .turn-card { gap: 10px; padding: 14px; }
   #view-game .dice { width: 62px; height: 62px; flex-basis: 62px; }
-  #view-game .dice-svg { width: 54px; height: 54px; }
   #view-game .dice-row { gap: 8px; flex-wrap: wrap; }
   #view-game .btn-roll { letter-spacing: 0; font-size: 16px; padding: 14px 8px; }
 }

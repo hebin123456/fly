@@ -1516,15 +1516,36 @@ try {
   const first = core.rollDice(initial, six).state;
   const launched = core.applyMove(first, first.legalMoves[0], six).state;
   const rolled = core.rollDice(launched, six).state;
-  const replay = async (state, startedAt = Date.now()) => {
+  const replay = async (state, startedAt = Date.now(), events = []) => {
     await flight.js(`(() => {
       const lobby = window.__fxq.lobby();
       window.picks = [];
       lobby.action = async (action, body) => { window.picks.push({action, ...body}); return {}; };
       const room = { started: true, startedAt: ${startedAt}, table: 1, mySeat: 'yellow', seats: {}, state: ${JSON.stringify(state)} };
-      lobby.opts.onRoom(room, [], lobby);
+      lobby.opts.onRoom(room, ${JSON.stringify(events)}, lobby);
     })()`);
   };
+  // 红方无棋可走 → 黄方。检查点数停稳后才开放下一人的输入。
+  await flight.send('Page.bringToFront');
+  const beforePass = { ...initial, turn: 3 };
+  const pass = core.rollDice(beforePass, () => .55);
+  await replay(beforePass, 101);
+  await replay(pass.state, 101, pass.events);
+  const resting = await flight.waitFor('上一手点数停稳', `document.querySelector('#dice').dataset.face === '4' &&
+    document.querySelector('#turn-name').textContent.includes('红方掷出 4 点')`, 4000, 25);
+  check('立体骰停在服务端点数，换人时禁用掷骰', !!resting && await flight.js(`
+    !!document.querySelector('#dice canvas') && document.querySelector('#btn-roll').disabled`));
+  await flight.click('#btn-roll');
+  await sleep(200);
+  check('换人期间提前点击不会出手', await flight.js('!window.picks.length && document.querySelector("#btn-roll").disabled'));
+  check('换人短暂停顿后允许下一位掷骰', !!await flight.waitFor('黄方可掷骰', '!document.querySelector("#btn-roll").disabled', 2500));
+  await flight.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await replay(first, 102);
+  const extra = core.applyMove(first, first.legalMoves[0], six);
+  await replay(extra.state, 102, extra.events);
+  check('掷出 6 点同一玩家连投不加换人暂停', await flight.js(`
+    document.querySelector('#dice').dataset.face === '6' && !document.querySelector('#btn-roll').disabled`));
+  await flight.send('Emulation.setEmulatedMedia', { features: [] });
   const pickPlane = async () => {
     const point = await flight.js(`(() => {
       const r = document.querySelector('[data-plane-id="0"] .hit').getBoundingClientRect();

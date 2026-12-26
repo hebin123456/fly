@@ -138,6 +138,8 @@ export interface GameState {
   turn: number;
   phase: GamePhase;
   dice: number | null;
+  /** 上一颗骰子属于谁，换人或重连时仍显示原玩家的点数颜色 */
+  diceColor: ColorKey | null;
   /** 当前玩家连续掷出 6 的次数（用于提示） */
   sixStreak: number;
   /** 已经掷骰的总次数 */

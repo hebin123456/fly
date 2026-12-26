@@ -129,6 +129,7 @@ export function createGame(seats: SeatConfig[], rules: RuleConfig, firstColor?: 
     turn: 0,
     phase: 'await-roll',
     dice: null,
+    diceColor: null,
     sixStreak: 0,
     rollCount: 0,
     legalMoves: [],
@@ -581,6 +582,7 @@ export function rollDice(state: GameState, rng: Rng): EngineResult {
   const events: GameEvent[] = [{ type: 'roll', color: player.color, dice }];
 
   next.dice = dice;
+  next.diceColor = player.color;
   next.rollCount += 1;
   next.legalMoves = computeLegalMoves(next, rng);
 

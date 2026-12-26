@@ -656,6 +656,7 @@ function scheduleAi(t) {
 
   const actorSeat = authActorSeat(t);
   if (!actorSeat) return;
+  const flyHandoff = t.game === 'fly' && t.lastActorSeat != null && t.lastActorSeat !== actorSeat;
   if (t.lastActorSeat !== actorSeat) {
     pruneTimeoutAutoSeats(t, actorSeat);
     t.lastActorSeat = actorSeat;
@@ -667,6 +668,8 @@ function scheduleAi(t) {
 
   const aiControlled = seatControlledByAi(t, actorSeat);
   if (aiControlled) {
+    // 换人时留出上一手的动画和读点时间，避免连续电脑回合在客户端堆积。
+    const delay = flyHandoff ? core.FLY_ROLL_MS + core.FLY_TURN_PAUSE_MS : AI_DELAY_MS;
     const timer = setTimeout(() => {
       try {
         if (!t.started || !t.state || authActorSeat(t) !== actorSeat) return;
@@ -701,7 +704,7 @@ function scheduleAi(t) {
       } catch (err) {
         console.error('[table-ai]', err);
       }
-    }, AI_DELAY_MS);
+    }, delay);
     t.timers.push(timer);
     return;
   }

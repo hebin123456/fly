@@ -245,6 +245,20 @@ try {
   }, 7000, 100);
   check('黄方超时不操作 → 电脑自动帮忙掷骰/走子', !!flyAuto && flyAuto.rollCount >= 1, JSON.stringify({ roll: flyAuto?.rollCount, phase: flyAuto?.phase, turn: flyAuto?.turn }));
 
+  // 电脑接手下一回合时，上一颗骰子须有足够时间停稳并显示点数。
+  const demoHost = (await sit('fly', 2, { name: '观战员' })).body.token;
+  await act('fly', 2, demoHost, 'stand');
+  for (const seat of ['yellow', 'blue']) await act('fly', 2, demoHost, 'set-ai', { seat, difficulty: 'easy' });
+  const demoStream = await openSse('fly', 2, demoHost);
+  await act('fly', 2, demoHost, 'start');
+  const switched = await demoStream.wait(m => m.events?.some(e => e.type === 'turn'), 10000);
+  const since = Date.now();
+  const nextRoll = await demoStream.wait(m => m.seq > switched?.seq && m.events?.some(e => e.type === 'roll'));
+  const gap = Date.now() - since;
+  check('飞行棋电脑换人后等待动画和读点再掷骰', !!nextRoll && gap >= 1100, gap);
+  demoStream.close();
+  await act('fly', 2, demoHost, 'close');
+
   // ---------------------------------------------------------------- 中继游戏：掉线 auto 标记广播 / 重连清除
   console.log('掉线标记（中继游戏）');
   r = await sit('tictactoe', 5, { name: 'X主' });
