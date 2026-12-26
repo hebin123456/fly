@@ -1362,6 +1362,58 @@ try {
   await gmA.close();
   await gmB.close();
 
+  // 军棋的 HTTP 响应只代表请求已转发，必须等房主确认才可再次换位、走子。
+  for (const game of ['army', 'siguo', 'sanguo']) {
+    const host = await newTab();
+    const guest = await newTab();
+    const url = ORIGIN + `/${game}/?table=9`;
+    const hook = `window.__${game}`;
+    await host.nav(url);
+    await host.waitFor('房主入座', '!!document.querySelector("#tbl-start")');
+    await guest.nav(url);
+    await host.waitFor('客人入座', 'document.querySelectorAll(".tbl-seat.filled").length === 2');
+    for (let n = 0; n < 2 && await host.click('[data-seat-addai]'); n++) {
+      await host.waitFor('电脑入座', `document.querySelectorAll('.tbl-seat.filled').length === ${n + 3}`);
+    }
+    await host.waitFor('可开局', '!!document.querySelector("#tbl-start:enabled")');
+    await host.click('#tbl-start');
+    await guest.waitFor('客人同步布阵', `${hook}.state()?.phase === 'deploy'`);
+    const swapped = await guest.js(`(() => {
+      const { cells } = ${hook}.state();
+      const [a,b] = cells.flatMap((p,i) => p?.kind && !['军旗','地雷','炸弹'].includes(p.kind) ? [i] : []);
+      const uid = cells[a].uid;
+      const click = i => document.querySelector('#game-root .cell[data-i="' + i + '"]').click();
+      click(a); click(b); click(a); click(b);
+      return { a, b, uid, waiting: cells[a].uid === uid && document.getElementById('btn-ready').disabled };
+    })()`);
+    const confirmed = swapped?.waiting && await guest.waitFor('客人收到换位确认',
+      `${hook}.state().cells[${swapped.b}]?.uid === '${swapped.uid}' && !document.getElementById('btn-ready').disabled`);
+    check(`${game} 客端连续点击只换位一次，确认前保留原棋盘`, !!confirmed, JSON.stringify(swapped));
+    await guest.click('#btn-ready');
+    await host.click('#btn-ready');
+    const move = `(() => {
+      const api = ${hook};
+      const { cells } = api.state();
+      for (let i = 0; i < cells.length; i++) {
+        if (!cells[i]?.kind) continue;
+        const to = api.legal(i).find(j => !cells[j]);
+        if (to == null) continue;
+        for (const j of [i,to]) document.querySelector('#game-root .cell[data-i="' + j + '"]').click();
+        return { i, to, uid: cells[i]?.uid };
+      }
+    })()`;
+    await host.waitFor('同步开战', `${hook}.state()?.phase === 'play'`);
+    await host.js(move);
+    await guest.waitFor('客人收到第一手', `${hook}.state()?.moveCount === 1`);
+    const action = await guest.js(move);
+    const synced = action?.uid && await host.waitFor('房主收到第二手',
+      `${hook}.state()?.moveCount >= 2 && ${hook}.record()?.frames >= 3`);
+    check(`${game} 客人走子经房主确认，双方同步复盘`, !!synced && !!await guest.waitFor('客人同步复盘',
+      `${hook}.record()?.frames >= 3`) && !host.logs.length && !guest.logs.length, JSON.stringify([action,host.logs,guest.logs]));
+    await guest.close();
+    await host.close();
+  }
+
   // ================================================================ 四国 / 三国军棋自动录制与复盘
   console.log('四国 / 三国军棋复盘');
   for (const [g, hook] of [['siguo', '__siguo'], ['sanguo', '__sanguo']]) {

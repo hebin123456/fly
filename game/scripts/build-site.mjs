@@ -7,6 +7,7 @@
  *   dist/army/             军棋（纯静态 site/army/index.html）
  *   dist/checkers/         跳棋（纯静态 site/checkers/index.html）
  *   dist/jungle/           斗兽棋（纯静态 site/jungle/index.html）
+ *   dist/sanguo/           三国军棋（纯静态 site/sanguo/index.html）
  *   dist/siguo/            四国军棋（纯静态 site/siguo/index.html）
  *   dist/tictactoe/        井字棋（纯静态 site/tictactoe/index.html）
  *   dist/shared/           各游戏共用的桌子大厅：tables.js（table-lobby.ts 打包）+ tables.css
@@ -63,6 +64,7 @@ await build({
   outfile: path.join(dist, 'shared/tables.js'),
   logLevel: 'warning',
 });
+await copyFile(path.join(site, 'shared/military.js'), path.join(dist, 'shared/military.js'));
 await copyFile(path.join(root, 'src/ui/table-lobby.css'), path.join(dist, 'shared/tables.css'));
 
 await build({

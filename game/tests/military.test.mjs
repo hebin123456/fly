@@ -2,58 +2,7 @@
 // Run the production inline rules, lobby callbacks and timers without a browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
-
-const games = {
-  army: ['red', 'black'],
-  siguo: ['south', 'west', 'north', 'east'],
-  sanguo: ['wei', 'shu', 'wu'],
-};
-
-function start(game, options = {}) {
-  const html = readFileSync(new URL(`../site/${game}/index.html`, import.meta.url), 'utf8');
-  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1].replace(/^import .*;$/m, '');
-  const listeners = new Map();
-  function element(id) {
-    return {
-      classList: { add() {}, remove() {} }, dataset: {}, style: { setProperty() {} },
-      addEventListener(event, fn) { if (id) listeners.set(`${id}:${event}`, fn); },
-      appendChild() {}, setAttribute() {},
-    };
-  }
-  const timers = new Set();
-  const room = {
-    started: true, startedAt: 1, table: 1, isHost: true, mySeat: games[game][0],
-    seats: Object.fromEntries(games[game].map((seat) => [seat, { kind: 'human' }])),
-    ...options,
-  };
-  let publication;
-  const sandbox = vm.createContext({
-    document: { getElementById: element, createElement: element, createElementNS: element },
-    sessionStorage: { setItem(key, value) { this[key] = value; }, getItem(key) { return this[key]; } },
-    location: { hostname: 'example.test' }, window: { ...element(), matchMedia: element }, room,
-    setTimeout(fn) { timers.add(fn); return fn; },
-    clearTimeout(fn) { timers.delete(fn); },
-    mountTableLobby: () => ({
-      init() {},
-      action(type, data) {
-        assert.equal(type, 'publish');
-        publication = JSON.parse(JSON.stringify(data));
-      },
-    }),
-  });
-  function run(code) { return vm.runInContext(code, sandbox); }
-  run(script);
-  assert.equal(sandbox.window[`__${game}`], undefined);
-  run('render = refreshHostTimers; onLobbyRoom(room, []);');
-  return {
-    run, state: run('full'), apply: run('hostApply'), project: run('viewFor'), choose: run('aiChoose'),
-    click(id) { listeners.get(id + ':click')(); },
-    timeout() { for (const task of [...timers]) if (timers.delete(task)) task(); },
-    published() { run('publishState()'); return publication; },
-  };
-}
+import { games, start } from './military-harness.mjs';
 
 for (const [game, seats] of Object.entries(games)) {
   const [first, next] = seats;
@@ -205,3 +154,47 @@ test('siguo: allies block, camps protect, engineers can turn on railways', () =>
   cells[camp] = { seat: 'west', team: 'blue', kind: '司令' };
   assert.ok(!moves().includes(camp));
 });
+
+for (const [game, seats] of Object.entries(games)) {
+  test(`${game}: resignations before the first move keep the opening and each elimination in replay`, () => {
+    const g = start(game);
+    for (const seat of seats) g.apply(seat, { type: 'ready' });
+    const snapshot = () => g.run(`
+      recordFrameIfNeeded(viewFor(full, mySeat));
+      JSON.parse(sessionStorage.getItem(currentRecordKey())).frames
+    `);
+    assert.equal(snapshot().length, 1);
+    let count = 1;
+    for (const seat of seats) {
+      if (g.state.over) break;
+      g.apply(seat, { type: 'resign' });
+      assert.equal(snapshot().length, ++count);
+      assert.equal(snapshot().length, count); // repeated lobby notifications
+    }
+    const frames = snapshot();
+    assert.equal(frames[0].cells.filter(Boolean).length, seats.length * 25);
+    assert.equal(frames[0].over, false);
+    assert.equal(frames.at(-1).over, true);
+  });
+}
+
+for (const [game, [seat]] of Object.entries(games)) {
+  test(`${game}: pending deployment ignores duplicate input and can retry after a missing acknowledgement`, () => {
+    const host = start(game);
+    const state = host.project(host.state, seat);
+    const guest = start(game, { isHost: false, state });
+    guest.click('btn-auto-deploy');
+    guest.run('onLobbyRoom(room, [])');
+    guest.click('btn-auto-deploy');
+    assert.equal(guest.intents.length, 1);
+    guest.timeout();
+    assert.match(guest.run('msg'), /重试/);
+    guest.click('btn-auto-deploy');
+    assert.equal(guest.intents.length, 2);
+    host.apply(seat, guest.intents.at(-1));
+    guest.run('onLobbyRoom')({ isHost: false, mySeat: seat, started: true, startedAt: 1, state: host.project(host.state, seat) }, []);
+    assert.equal(guest.run('sync.busy'), false);
+    guest.timeout();
+    assert.equal(guest.run('msg'), '');
+  });
+}

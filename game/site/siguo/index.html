@@ -67,6 +67,7 @@
 
   /* 17×17 十字棋盘（铁道用 SVG 叠加层绘制，含相邻国之间的弧形转弯铁道） */
   .sg-board {
+    container-type: inline-size;
     position: relative;
     display: grid;
     grid-template-columns: repeat(17, minmax(0, 1fr));
@@ -146,7 +147,9 @@
     border: 2px solid #2f7d4a;
     z-index: 0;
   }
-  .cell.dest-attack::before { background: rgba(220, 60, 50, 0.38); border-color: #c0392b; }
+  .cell.dest { cursor: pointer; }
+  .cell.dest-attack { outline: 2px solid #c0392b; outline-offset: -1px; }
+  .cell.dest-attack::before { display: none; }
   .cell.selected { outline: 3px solid #2f7d4a; outline-offset: -1px; z-index: 2; }
   .cell.deploy-sel { outline: 3px solid #d97706; outline-offset: -1px; z-index: 2; background: rgba(253, 230, 138, 0.4); }
   .cell.last-to { box-shadow: inset 0 0 0 2px rgba(240, 170, 40, 0.9); }
@@ -286,7 +289,7 @@
   }
   .log { margin: 10px 0 0; padding: 8px 0 0; border-top: 1px dashed var(--line); list-style: none; max-height: 150px; overflow-y: auto; font-size: 12.5px; color: #425447; line-height: 1.75; }
   .log li:first-child { font-weight: 800; color: var(--ink); }
-  .seats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-top: 10px; font-size: 12.5px; }
+  .seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 6px 10px; margin-top: 10px; font-size: 12.5px; }
   .seat-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 9px; background: #f4f6ee; }
   .seat-row.out { opacity: 0.45; text-decoration: line-through; }
   .seat-row .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; }
@@ -347,6 +350,22 @@
     .sg-board { max-width: 480px; padding: 5px; gap: 1px; }
     .piece { font-size: clamp(6px, 2vw, 11px); }
   }
+  /* 棋盘与复盘都按实际可用宽度排字。暗子与军长的单字标识保持区分。 */
+  @container (max-width: 540px) {
+    .piece { font-size: 0; }
+    .piece::before {
+      content: attr(data-short);
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      font-size: clamp(8px, 3.15cqi, 13px);
+      letter-spacing: 0;
+    }
+    .piece.mine { box-shadow: 0 0 0 1px #fde68a inset; }
+    .cell.camp::after { content: "营"; font-size: clamp(8px, 2.8cqi, 11px); }
+    .mark-badge { top: -6px; right: -6px; min-width: 14px; height: 13px; padding: 0 2px; font-size: 8px; }
+  }
 </style>
 </head>
 <body>
@@ -390,10 +409,10 @@
           <b>四国军棋（四暗）</b>：标准棋盘共 129 点——四方各 6×5（23 兵站 + 5 行营 + 2 大本营），中央九宫 3×3（四个星位、四个边宫、中宫天元，全部在铁路上）。四方各 25 子，对家结盟（南+北 vs 西+东）。四家棋子四色区分：<b style="color:#d34a3c">南方红</b>、<b style="color:#3f6fd0">西方蓝</b>、<b style="color:#8b5cf6">北方紫</b>、<b style="color:#2f9e5b">东方绿</b>，暗子背面也按玩家着色。<br />
           <b>布阵</b>：25 子摆在己方 23 个兵站 + 2 个大本营里（行营空着）；军旗必须在大本营，地雷只能放最后两行，炸弹不能放最前一行。<br />
           <b>走法</b>：公路每次一格；铁路可沿直线直行任意格（不能越子）：两侧纵横铁道与九宫纵/横铁道首尾贯通成直线，<b>可从己方倒数第二排直行到对家倒数第二排</b>；四角弧线内收并视为直道延续，<b>可沿弧线转入相邻方位倒数第二排</b>。除<b>工兵</b>外只能直来直往（直角交叉口不能转弯），工兵可在铁路网任意拐弯；行营与斜角相通且里面棋子不能被攻击；大本营中的棋子不能移动。<br />
-          <b>吃子</b>：司令 > 军长 > 师长 > 旅长 > 团长 > 营长 > 连长 > 排长 > 工兵，同级同归于尽；炸弹与任何棋子同归于尽；地雷只有工兵能挖；军旗被扛走该方出局。<br />
+          <b>吃子</b>：司令 > 军长 > 师长 > 旅长 > 团长 > 营长 > 连长 > 排长 > 工兵，同级同归于尽；炸弹遇军旗可扛旗，遇其他棋子同归于尽；地雷只有工兵能挖；军旗被扛走该方出局。<br />
           <b>自动标记</b>：己方棋子阵亡（被吃或撞死）时，系统保守推断敌方幸存子并自动标记（仅自己可见）：一般标“比阵亡子大一级”，撞死在对方后两排不标，司令撞死标“地雷”；已有标记更大保留、更小更新。<br />
           <b>标记</b>：对局中点敌方暗子可标记你判断的兵种（仅自己可见，刷新保留，亮明后自动隐藏）。<br />
-          <b>胜负</b>：一方军旗被扛走（或无棋可走）则该方出局；对方两队都出局即获胜。四家按 南→西→北→东 的顺序行动。
+          <b>胜负</b>：一方军旗被扛走（或无棋可走）则该方出局；对方两家都出局即获胜。四家按 南→西→北→东 的顺序行动。
         </div>
       </aside>
     </div>
@@ -435,6 +454,7 @@
   </div>
 
 <script type="module">
+import { createMilitarySync, rememberMove, repeatPenalty } from '../shared/military.js';
 import { mountTableLobby } from '../shared/tables.js';
 
 const G = 17;
@@ -1042,6 +1062,7 @@ function performMove(state, from, to) {
       flagCapturedSeat = target.seat;
     }
   }
+  rememberMove(state, p.seat, from, to, target, SEATS.length);
   state.lastMove = { from, to };
   state.moveCount += 1;
   if (flagCapturedSeat) {
@@ -1102,7 +1123,7 @@ function distancesToFlags(state, seat) {
     .flatMap(armHQCells)
     .filter((i) => {
       const p = state.cells[i];
-      return p && (p.kind === '军旗' || (p.hidden && !state.flagRevealed[p.seat]));
+      return p && seatLocal(p.seat, ...rc(i)) && (p.kind === '军旗' || (p.hidden && !state.flagRevealed[p.seat]));
     });
   const dist = new Map(goals.map((i) => [i, 0]));
   for (const i of goals) {
@@ -1193,11 +1214,14 @@ function aiChoose(fullState, seat, difficulty) {
     if (p && t && enemySeats.includes(t.seat)) {
       const res = t.hidden ? 0 : outcomeScore(p.kind, p.rank, t.kind);
       if (teamThreats.has(a.to)) s += res >= 0 ? (ownThreats.has(a.to) ? 175 : 95) : (ownThreats.has(a.to) ? -95 : -30);
+      // 暗子已到旗边时，炸弹能保证排除威胁。普通小子强攻失败则会立即丢旗。
+      if (teamThreats.has(a.to) && t.hidden && p.kind === '炸弹') s += 55;
       if (a.to === lastEnemy) s += res >= 0 ? 28 + (PIECE_VALUE[t.kind] || 4) * 2.4 : -8;
       if (t.kind === '军旗') s += 400;
     }
     if (ownThreats.size && !(t && ownThreats.has(a.to))) s -= 160;
     if (p && p.kind !== '军旗' && !t) {
+      s -= repeatPenalty(fullState, seat, a);
       let danger = 0;
       for (const i of enemies) {
         const e = state.cells[i];
@@ -1315,7 +1339,7 @@ function hostApply(seat, intent) {
   if (full.phase === 'deploy') {
     if (intent.type === 'swap') {
       if (full.ready[seat]) return false;
-      const a = Number(intent.a), b = Number(intent.b);
+      const { a, b } = intent;
       if (!Number.isInteger(a) || !Number.isInteger(b) || a === b) return false;
       const [ra, ca] = rc(a), [rb, cb] = rc(b);
       const la = seatLocal(seat, ra, ca), lb = seatLocal(seat, rb, cb);
@@ -1344,9 +1368,10 @@ function hostApply(seat, intent) {
     }
     return false;
   }
+  if (intent.moveCount != null && intent.moveCount !== full.moveCount) return false;
   if (full.turnSeat !== seat) return false;
   if (intent.type === 'move') {
-    const from = Number(intent.from), to = Number(intent.to);
+    const { from, to } = intent;
     if (!Number.isInteger(from) || !Number.isInteger(to)) return false;
     const p = full.cells[from];
     if (!p || p.seat !== seat) return false;
@@ -1522,50 +1547,39 @@ function onLobbyRoom(room, events) {
   }
   lobbyRoot.classList.add('hidden');
   gameRoot.classList.remove('hidden');
+  const newRound = myStartedAt !== room.startedAt || (isHost && !full);
+  if (newRound) {
+    resetRound();
+    myStartedAt = room.startedAt;
+    loadMarksForRoom();
+  }
   if (isHost) {
-    if (myStartedAt !== room.startedAt || !full) {
-      epoch += 1;
-      clearTimeout(aiTimer);
-      clearTurnTimer();
-      clearDeployTimers();
-      closeMarkPop();
-      myStartedAt = room.startedAt;
-      loadMarksForRoom();
-      resetRecordState();
+    if (newRound) {
       full = room.hostState ?? newFullGame(room);
       if (room.hostState) pieceSeq = Math.max(0, ...full.cells.map((p) => p?.id || 0));
-      selected = null;
-      deploySel = null;
-      legalTargets = new Map();
-      msg = '';
-      view = viewFor(full, mySeat);
       publishState();
-      render();
-      maybeAi();
-    } else {
-      for (const ev of events || []) if (ev.type === 'intent') onIntent(ev.seat, ev.intent);
-      view = viewFor(full, mySeat);
-      render();
-      maybeAi();
     }
+    for (const ev of events || []) if (ev.type === 'intent') onIntent(ev.seat, ev.intent);
+    view = viewFor(full, mySeat);
+    render();
+    maybeAi();
   } else {
-    if (myStartedAt !== room.startedAt) {
-      myStartedAt = room.startedAt;
-      closeMarkPop();
-      loadMarksForRoom();
-      resetRecordState();
-    }
-    msg = '';
     view = room.state || null;
+    sync.observe(view);
+    if (!sync.busy) msg = '';
     render();
   }
 }
 
-function resetView() {
+function resetRound() {
+  sync.reset();
   epoch += 1;
   clearTimeout(aiTimer);
   clearTurnTimer();
   clearDeployTimers();
+  clearTimeout(resignTimer);
+  resignArmed = false;
+  btnResign.textContent = '认输';
   closeMarkPop();
   resetRecordState();
   autoSnap = null;
@@ -1578,6 +1592,10 @@ function resetView() {
   legalTargets = new Map();
   msg = '';
   myStartedAt = 0;
+}
+
+function resetView() {
+  resetRound();
   render();
 }
 
@@ -1675,7 +1693,7 @@ function drawRails(targetBoard = boardEl, targetSvg = railSvgEl) {
     addLine(a, b, baseW, 'rgba(70, 62, 42, 0.82)', null, 'round');
     addLine(a, b, Math.max(1.2, baseW * 0.38), '#f8eed6', dash, 'butt');
   };
-  // 相邻两个铁路位点：同一行/列画直线，四角相邻国家前线之间画外凸弧线
+  // 相邻两个铁路位点：同一行/列画直线，四角相邻国家前线之间画内收弧线
   const link = (aIdx, bIdx) => {
     const a = cellRect.get(aIdx), b = cellRect.get(bIdx);
     if (!a || !b) return;
@@ -1876,9 +1894,11 @@ function recordFrameIfNeeded(v) {
   const frames = rec.frames;
   if (frames.length) {
     const last = frames[frames.length - 1];
-    if (n === last.n) {
+    // 认输不增加步数，也要保留出局前的盘面。相同状态的重复通知仍合并。
+    const changed = last.over !== frame.over || SEATS.some((s) => last.out?.[s] !== frame.out?.[s]);
+    if (n === last.n && !changed) {
       frames[frames.length - 1] = frame;
-    } else if (n > last.n) {
+    } else if (n >= last.n) {
       frames.push(frame);
     } else {
       rec.frames = [frame];
@@ -1930,6 +1950,14 @@ function resetRecordState() {
   recordKey = '';
 }
 
+function setPieceLabel(span, kind) {
+  const text = kind || '暗';
+  span.textContent = text;
+  span.dataset.short = kind === '地雷' ? '雷' : kind === '军旗' ? '旗' : text[0];
+  span.setAttribute('aria-label', kind || '暗子');
+  if (kind) span.title = kind;
+}
+
 function buildReplayBoardDom() {
   replayBoard.innerHTML = '';
   const NS = 'http://www.w3.org/2000/svg';
@@ -1977,11 +2005,11 @@ function showReplayFrame(k) {
     const outCls = frame.out && frame.out[p.s] ? ' dead-seat' : '';
     if (!p.k) {
       span.className = `piece hidden ${seatCls}${outCls}`;
-      span.textContent = '军';
+      setPieceLabel(span, null);
     } else {
       const flagShown = p.f && p.s !== rec.mySeat ? ' flag-revealed' : '';
       span.className = `piece ${seatCls}${p.s === rec.mySeat ? ' mine' : ''}${outCls}${flagShown}`;
-      span.textContent = p.k;
+      setPieceLabel(span, p.k);
     }
     el.appendChild(span);
   }
@@ -2000,11 +2028,19 @@ function render() {
     selected = null;
     legalTargets.clear();
   }
-  if (v?.phase !== 'deploy' || v.ready[v.mySeat]) deploySel = null;
+  if (selected != null && Object.values(v.out).some(Boolean)) {
+    // 非当前方也可认输，移除其棋子会改变可通行的铁路。
+    const moves = v.cells[selected]?.seat === v.mySeat ? movesForPiece(v, selected) : [];
+    legalTargets = new Map(moves.map((to) => [to, selected]));
+    if (!moves.length) selected = null;
+  }
+  if (v?.phase !== 'deploy' || v.ready[v.mySeat] || v.over) deploySel = null;
+  if (markTarget && (!v || v.over || v.out[v.mySeat] || !v.cells.some((p) => p?.hidden && p.uid === markTarget))) closeMarkPop();
   autoMarkObserve(v);
   if (v) recordFrameIfNeeded(v);
   const my = v ? v.mySeat : null;
   btnAgain.classList.toggle('hidden', !isHost || !v?.over);
+  if (btnResign) btnResign.disabled = sync.busy;
   if (btnResign) btnResign.classList.toggle('hidden', !v || !my || !!v.over || v.out[my]);
   const myTurn = isMyTurn();
   const deployPhase = v && v.phase === 'deploy';
@@ -2053,7 +2089,7 @@ function render() {
       // 四家各用一种颜色；暗子背面也按玩家着色，方便分辨归属
       if (!visible) {
         span.className = `piece hidden ${seatCls}` + (v && v.out[p.seat] ? ' dead-seat' : '');
-        span.textContent = '军';
+        setPieceLabel(span, null);
         span.title = `${SEAT_BASE[p.seat]}的暗子（点击可标记）`;
         const mk = p.uid ? marks.get(p.uid) : null;
         if (mk && v && v.mySeat && p.seat !== my) {
@@ -2067,7 +2103,7 @@ function render() {
       } else {
         const flagShown = p.flagShown && p.seat !== my ? ' flag-revealed' : '';
         span.className = `piece ${seatCls}${p.seat === my ? ' mine' : ''}${v.out[p.seat] ? ' dead-seat' : ''}${flagShown}`;
-        span.textContent = p.kind;
+        setPieceLabel(span, p.kind);
         if (flagShown) span.title = `${SEAT_BASE[p.seat]}司令阵亡，该方军旗位置已亮出`;
       }
       btn.appendChild(span);
@@ -2112,8 +2148,8 @@ function renderSide() {
       return `<span class="ready-tag${v.ready[s] ? ' ok' : ''}">${SEAT_BASE[s]}·${escapeText(who)}：${v.out[s] ? '已出局' : v.ready[s] ? '已布阵' : '布阵中…'}</span>`;
     }).join('');
     deployBoxEl.classList.remove('hidden');
-    btnAutoDeploy.disabled = !mySeat || readyMe;
-    btnReady.disabled = !mySeat || readyMe;
+    btnAutoDeploy.disabled = !mySeat || readyMe || sync.busy;
+    btnReady.disabled = !mySeat || readyMe || sync.busy;
     if (!mySeat) {
       statusEl.textContent = '布阵阶段（观战）';
       subEl.textContent = '各方正在自己的区域摆放 25 枚棋子。';
@@ -2148,6 +2184,9 @@ function renderSide() {
   } else if (!mySeat) {
     statusEl.textContent = `轮到 ${seatNameOf(v.turnSeat)} 走棋（观战）`;
     subEl.textContent = '你正在观战四暗对局：观战视角看不到暗子兵种，只能看到已亮明的棋子与公开战报。';
+  } else if (v.out[mySeat]) {
+    statusEl.textContent = `你已出局，轮到${seatNameOf(v.turnSeat)}走棋`;
+    subEl.textContent = '友军可以继续作战，你可以留在本桌观战。';
   } else if (v.turnSeat === mySeat) {
     statusEl.textContent = `轮到你走棋（${seatNameOf(mySeat)}）`;
     statusEl.classList.add('my');
@@ -2184,6 +2223,11 @@ function renderSide() {
 }
 
 // ---------------------------------------------------------------- 交互
+const sync = createMilitarySync((text) => {
+  msg = text;
+  render();
+});
+
 function sendIntent(intent) {
   if (isHost) {
     const res = hostApply(mySeat, intent);
@@ -2203,21 +2247,14 @@ function sendIntent(intent) {
     }
     return false;
   }
-  msg = '等待房主确认…';
-  render();
-  void lobby.action('intent', { intent }).then((room) => {
-    if (!room) {
-      msg = '操作没有成功，请重试';
-      render();
-    }
-  });
-  return true;
+  return sync.send(lobby, view, intent);
 }
 
 function onCellClick(i) {
   const v = view;
-  if (!v || v.over || !v.mySeat) return;
+  if (sync.busy || !v || v.over || !v.mySeat || v.out[v.mySeat]) return;
   const my = v.mySeat;
+  msg = '';
 
   if (v.phase === 'deploy') {
     if (v.ready[my]) return;
@@ -2242,23 +2279,7 @@ function onCellClick(i) {
     const a = deploySel;
     deploySel = null;
     msg = '';
-    const from = Number(a), to = Number(i);
-    if (isHost) {
-      const res = hostApply(my, { type: 'swap', a: from, b: to });
-      if (res === true) {
-        view = viewFor(full, my);
-        publishState();
-        render();
-      } else render();
-    } else {
-      const pa = v.cells[from], pb = v.cells[to];
-      if (pa && pb && pa.seat === my && pb.seat === my) {
-        v.cells[from] = pb;
-        v.cells[to] = pa;
-      }
-      render();
-      void lobby.action('intent', { intent: { type: 'swap', a: from, b: to } });
-    }
+    sendIntent({ type: 'swap', a, b: i });
     return;
   }
 
@@ -2276,19 +2297,8 @@ function onCellClick(i) {
     if (legalTargets.has(i)) {
       const from = selected;
       legalTargets = new Map();
-      if (isHost) {
-        selected = null;
-        sendIntent({ type: 'move', from, to: i });
-      } else {
-        selected = null;
-        const moving = v.cells[from];
-        if (moving && !v.cells[i]) {
-          v.cells[i] = moving;
-          v.cells[from] = null;
-        }
-        render();
-        void lobby.action('intent', { intent: { type: 'move', from, to: i } });
-      }
+      selected = null;
+      sendIntent({ type: 'move', from, to: i });
       return;
     }
     if (i === selected) {
@@ -2302,8 +2312,7 @@ function onCellClick(i) {
   if (p && p.seat === my) {
     const dests = movesForPiece(v, i);
     selected = dests.length ? i : null;
-    legalTargets = new Map();
-    for (const d of dests) legalTargets.set(d, i);
+    legalTargets = new Map(dests.map((to) => [to, i]));
     if (!dests.length) msg = '这枚棋子暂时不能移动';
     render();
   }
@@ -2316,23 +2325,14 @@ boardEl.addEventListener('click', (ev) => {
 });
 
 btnAutoDeploy.addEventListener('click', () => {
-  if (!view || view.phase !== 'deploy' || !view.mySeat || view.ready[view.mySeat]) return;
+  if (!view || view.over || view.phase !== 'deploy' || !view.mySeat || view.ready[view.mySeat]) return;
   deploySel = null;
-  if (isHost) {
-    hostApply(mySeat, { type: 'auto' });
-    view = viewFor(full, mySeat);
-    publishState();
-    msg = '';
-    render();
-  } else {
-    msg = '已请求随机布阵…';
-    render();
-    void lobby.action('intent', { intent: { type: 'auto' } });
-  }
+  sendIntent({ type: 'auto' });
 });
 
 btnReady.addEventListener('click', () => {
-  if (!view || view.phase !== 'deploy' || !view.mySeat || view.ready[view.mySeat]) return;
+  if (!view || view.over || view.phase !== 'deploy' || !view.mySeat || view.ready[view.mySeat]) return;
+  deploySel = null;
   if (!isHost) {
     const err = validateDeploySeat(view, view.mySeat);
     if (err) {
@@ -2341,22 +2341,7 @@ btnReady.addEventListener('click', () => {
       return;
     }
   }
-  deploySel = null;
-  if (isHost) {
-    const res = hostApply(mySeat, { type: 'ready' });
-    if (res && res.error) {
-      msg = res.error;
-      render();
-      return;
-    }
-    msg = '';
-    view = viewFor(full, mySeat);
-    publishState();
-    render();
-    maybeAi();
-  } else {
-    void lobby.action('intent', { intent: { type: 'ready' } });
-  }
+  sendIntent({ type: 'ready' });
 });
 
 let resizeTimer = null;
@@ -2375,7 +2360,7 @@ btnLeave.addEventListener('click', () => {
 let resignArmed = false;
 let resignTimer = null;
 btnResign?.addEventListener('click', () => {
-  if (!view || view.over || !view.mySeat) return;
+  if (!view || view.over || !view.mySeat || view.out[view.mySeat]) return;
   if (!resignArmed) {
     resignArmed = true;
     btnResign.textContent = '再点确认认输';
@@ -2459,7 +2444,7 @@ const lobby = mountTableLobby({
   ],
   minPlayers: 4,
   rulesNote: '座位（南、西、北、东）全部坐满才能开始，空位可以添加电脑（电脑会自动布阵并行动）。',
-  rulesHtml: `<b>规则</b>：标准棋盘共 129 点——四方各 6×5（23 兵站 + 5 行营 + 2 大本营），中央九宫 3×3（四星位、四边宫、中宫天元，全部在铁路上）。四家各 25 子、四色区分（南红 / 西蓝 / 北紫 / 东绿，暗子背面同样分色）：南+北为红队、西+东为蓝队，对家结盟。先布阵（军旗必须在大本营、地雷只能放最后两行、炸弹不能放最前一行）；开战后按 南→西→北→东 行动。铁路可沿直线直行任意格（不能越子）：两侧纵横铁道与九宫纵/横铁道贯通成直线，可从己方倒数第二排直行到对家倒数第二排；四角内收弧线视为直道延续，可沿弧线转入相邻方位倒数第二排；除工兵外只能直来直往（直角交叉口不能转弯），工兵可在铁路网任意拐弯。军旗被扛走或无棋可走则该方出局，对方两队都出局即获胜。`,
+  rulesHtml: `<b>规则</b>：标准棋盘共 129 点——四方各 6×5（23 兵站 + 5 行营 + 2 大本营），中央九宫 3×3（四星位、四边宫、中宫天元，全部在铁路上）。四家各 25 子、四色区分（南红 / 西蓝 / 北紫 / 东绿，暗子背面同样分色）：南+北为红队、西+东为蓝队，对家结盟。先布阵（军旗必须在大本营、地雷只能放最后两行、炸弹不能放最前一行）；开战后按 南→西→北→东 行动。铁路可沿直线直行任意格（不能越子）：两侧纵横铁道与九宫纵/横铁道贯通成直线，可从己方倒数第二排直行到对家倒数第二排；四角内收弧线视为直道延续，可沿弧线转入相邻方位倒数第二排；除工兵外只能直来直往（直角交叉口不能转弯），工兵可在铁路网任意拐弯。军旗被扛走或无棋可走则该方出局，对方两家都出局即获胜。`,
   onRoom: onLobbyRoom,
   onLeave,
 });

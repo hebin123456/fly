@@ -10,7 +10,7 @@
     "preview": "vite preview --port 4173",
     "typecheck": "tsc --noEmit",
     "test": "tsx tests/engine.test.ts && npm run test:games && npm run test:relay",
-    "test:relay": "node --test tests/military.test.mjs tests/relay-games.test.mjs",
+    "test:relay": "node --test tests/military.test.mjs tests/army-extra.test.mjs tests/siguo-extra.test.mjs tests/sanguo-extra.test.mjs tests/relay-games.test.mjs",
     "simulate": "tsx tests/simulate.ts",
     "e2e": "node tests/lobby-e2e.mjs",
     "test:api": "node tests/tables.test.mjs && node tests/timers.test.mjs && node tests/controller.test.mjs && node --test tests/release.test.mjs",
