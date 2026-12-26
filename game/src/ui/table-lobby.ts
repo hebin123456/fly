@@ -63,6 +63,7 @@ export interface TableRoom {
   controllers?: TableController[];
   rules: Record<string, unknown>;
   started: boolean;
+  releaseAt?: number;
   startedAt: number;
   pendingUndo?: TablePendingUndo | null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -89,6 +90,7 @@ export interface TableSummary {
   humans: number;
   ai: number;
   started: boolean;
+  releaseAt?: number;
   hasPassword: boolean;
   online: number;
   hostName: string;
@@ -156,6 +158,7 @@ export class TableLobby {
   private pairTimer: number | null = null;
   private padMsg = '';
   private wakeLock: { release?: () => Promise<void> } | null = null;
+  private releaseTicker: number | null = null;
   private fabEl: HTMLElement | null = null;
 
   constructor(opts: LobbyOpts) {
@@ -399,7 +402,27 @@ export class TableLobby {
 
   /** 固定在右下角的浮标：手柄显示“控制中”，电脑端显示“手机手柄”入口 */
   private updatePadBadge(): void {
+    if (this.releaseTicker !== null) {
+      clearInterval(this.releaseTicker);
+      this.releaseTicker = null;
+    }
     const room = this.room;
+    if (room?.releaseAt) {
+      const deadline = room.releaseAt;
+      const el = this.fabEl ?? document.createElement('div');
+      el.className = 'tbl-pad-fab tbl tbl-finish';
+      el.id = 'tbl-pad-fab';
+      el.onclick = null;
+      if (!this.fabEl) document.body.appendChild(el);
+      this.fabEl = el;
+      const tick = () => {
+        const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+        el.textContent = `本局已结束 · ${seconds} 秒后释放桌子`;
+      };
+      tick();
+      this.releaseTicker = window.setInterval(tick, 1000);
+      return;
+    }
     const wantController = this.controllerMode && !!room?.started;
     const wantPc = !this.controllerMode && !!room?.started && !!room.mySeat;
     if (!wantController && !wantPc) {
@@ -415,6 +438,7 @@ export class TableLobby {
       this.fabEl = el;
     }
     const el = this.fabEl;
+    el.classList.remove('tbl-finish');
     if (wantController) {
       const seatTxt = room?.mySeat ? this.seatLabel(room.mySeat) : '';
       el.innerHTML = `<span class="tbl-pad-fab-dot"></span><span>手柄控制中${seatTxt ? ` · ${esc(seatTxt)}` : ''}</span><button type="button" class="tbl-pad-fab-btn" id="tbl-pad-fab-off">断开</button>`;
@@ -666,11 +690,13 @@ export class TableLobby {
       .map((t) => {
         const keys = Object.keys(t.seats ?? {});
         const cap = keys.length || t.capacity || this.opts.seats.length;
-        const statusCls = t.started ? 'playing' : t.occupied > 0 ? 'waiting' : 'empty';
-        const statusText = t.started ? '对局中' : t.occupied > 0 ? '等待中' : '空桌';
+        const statusCls = t.releaseAt ? 'empty' : t.started ? 'playing' : t.occupied > 0 ? 'waiting' : 'empty';
+        const statusText = t.releaseAt ? '已结束' : t.started ? '对局中' : t.occupied > 0 ? '等待中' : '空桌';
         const canSit = !t.started && t.occupied < cap;
         const chips = keys.map((k) => this.seatChip(k, t.seats[k] ?? null)).join('');
-        const btn = canSit
+        const btn = t.releaseAt
+          ? `<span class="tbl-card-meta">${Math.max(0, Math.ceil((t.releaseAt - Date.now()) / 1000))} 秒后空桌</span>`
+          : canSit
           ? `<button type="button" class="tbl-btn primary" data-tbl-sit="${t.table}">坐下</button>`
           : `<button type="button" class="tbl-btn" data-tbl-watch="${t.table}">观战</button>`;
         const watchBtn = canSit && t.occupied > 0 ? `<button type="button" class="tbl-btn ghost" data-tbl-watch="${t.table}">观战</button>` : '';
@@ -692,6 +718,7 @@ export class TableLobby {
 
   // ------------------------------------------------------------ 渲染：主页（10 张桌子）
   renderHome(): void {
+    document.body.classList.remove('tbl-released');
     this.stopHomeTimer();
     this.closeEs();
     this.closePadModal();
@@ -891,6 +918,8 @@ export class TableLobby {
   }
 
   private handleClosed(reason: string): void {
+    const keepReplay = this.room?.releaseAt && !this.controllerMode
+      && ['army', 'siguo', 'sanguo', 'gomoku', 'reversi'].includes(this.opts.game);
     this.closeEs();
     this.closePadModal();
     this.clearSession();
@@ -902,6 +931,21 @@ export class TableLobby {
     this.pair = null;
     this.pairQrCache = null;
     this.releaseWakeLock();
+    this.updatePadBadge();
+    // 复盘读的是本地记录。解绑服务器会话后保留终局界面，不打断正在查看的棋谱。
+    if (keepReplay) {
+      document.body.classList.add('tbl-released');
+      const sub = document.getElementById('sub-text');
+      if (sub) sub.textContent = '桌子已释放，仍可在本页复盘。';
+      const back = document.createElement('button');
+      back.className = 'tbl-pad-fab tbl';
+      back.type = 'button';
+      back.textContent = '桌子已释放 · 返回选桌';
+      back.onclick = () => void this.leave();
+      document.body.appendChild(back);
+      this.fabEl = back;
+      return;
+    }
     this.msg = reason || '桌子已关闭';
     this.msgKind = 'err';
     this.opts.onLeave?.();

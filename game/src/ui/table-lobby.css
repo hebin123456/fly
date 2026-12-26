@@ -448,6 +448,8 @@
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
+.tbl-pad-fab.tbl-finish { cursor: default; pointer-events: none; }
+.tbl-released #btn-again { display: none !important; }
 .tbl-pad-fab-dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.25); }
 .tbl-pad-fab-dot.on { background: #34d399; box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.25); }
 .tbl-pad-fab-btn {

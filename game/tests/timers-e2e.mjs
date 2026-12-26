@@ -45,6 +45,7 @@ const server = spawn(process.execPath, [join(here, '../../deploy/fly/server.mjs'
     TURN_LIMIT_MS: String(TURN),
     OFFLINE_TAKEOVER_MS: String(OFFLINE),
     DISCONNECT_GRACE_MS: '5000',
+    REMATCH_MS: '2500',
   },
 });
 server.stderr.on('data', (d) => process.stderr.write('[server] ' + d));
@@ -291,6 +292,31 @@ try {
   await ttA.shot('tictactoe-auto.png');
   await ttA.close();
   await ttB.close();
+
+  // 终局计时不依赖退出页面。桌子重新开放后，原标签页仍能查看本地棋谱。
+  const end = await newTab();
+  await end.nav(ORIGIN + '/gomoku/?table=8');
+  await end.waitFor('五子棋入座', `!!document.querySelector('[data-seat-addai]')`);
+  await end.click('[data-seat-addai]');
+  await end.waitFor('五子棋可开局', `document.querySelector('#tbl-start')?.disabled === false`);
+  await end.click('#tbl-start');
+  await end.waitFor('棋谱已有落子', `window.__bg?.room()?.state?.moves.length >= 1`);
+  await end.click('#btn-resign');
+  await end.click('#btn-resign');
+  check('终局显示自动释放倒计时', !!await end.waitFor('释放倒计时',
+    `!!document.querySelector('.tbl-finish') && !!document.querySelector('#btn-replay')`, 2200));
+  await end.click('#btn-replay');
+  const released = await end.waitFor('终局释放', `document.body.classList.contains('tbl-released')`, 6000);
+  const free = (await (await fetch(ORIGIN + '/api/tables?game=gomoku')).json()).tables[7];
+  check('保留复盘期间服务器仍能按时清桌', !!released && !free.started && !free.occupied
+    && await end.js(`window.__bg.replay().open && !sessionStorage.getItem('tbl_session_gomoku')`));
+  await end.click('#bg-replay-next');
+  check('释放后复盘仍可逐步回看', await end.js('window.__bg.replay().index') === 1);
+  await end.click('#bg-replay-close');
+  await end.click('button.tbl-pad-fab');
+  check('结束复盘后可重新入座', !!await end.waitFor('重新选桌',
+    `!!document.querySelector('[data-tbl-sit="8"]') && !document.body.classList.contains('tbl-released')`, 5000));
+  await end.close();
 } catch (err) {
   failed += 1;
   console.error('未捕获异常：', err);

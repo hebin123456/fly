@@ -152,7 +152,9 @@ const TABLES_PER_GAME = 10;
 const WEATHER_KEYS = ['rain', 'typhoon', 'thunder'];
 const AI_DIFFS = ['easy', 'medium', 'hard'];
 const tables = new Map(); // `${game}:${id}` → table
-const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
+// 终局保留一段再战时间。无人对局的宽限期独立于走棋计时，电脑走棋不会延长它。
+const REMATCH_MS = Number(process.env.REMATCH_MS) > 0 ? Number(process.env.REMATCH_MS) : 60_000;
+const ABANDONED_TABLE_MS = Number(process.env.ABANDONED_TABLE_MS) > 0 ? Number(process.env.ABANDONED_TABLE_MS) : 120_000;
 // 未开局时页面关闭 / 断网后保留座位的宽限时间（期间刷新页面仍可凭 token 续座），超时按离开处理
 const DISCONNECT_GRACE_MS = Number(process.env.DISCONNECT_GRACE_MS) > 0 ? Number(process.env.DISCONNECT_GRACE_MS) : 120 * 1000;
 // 对局中每人每步思考限时：超时由电脑自动走一步（房主端 / 服务端各自执行）
@@ -257,12 +259,14 @@ function emptyTable(game, id) {
     hostToken: null,
     password: '',
     createdAt: 0,
-    updatedAt: 0,
     members: new Map(), // token → { name, joinedAt, seat: string|null }
     seats: Object.fromEntries((game === 'checkers' ? CHECKERS_ALL_SEATS : def.seats).map((s) => [s, null])), // null | {kind:'human',token,name} | {kind:'ai',difficulty}
     rules: def.rules(),
     started: false,
     startedAt: 0,
+    releaseAt: 0,
+    releaseTimer: null,
+    abandonedTimer: null,
     state: null,
     views: null,
     rng: null,
@@ -298,7 +302,56 @@ function clearTurnTimer(t) {
   t.turnDeadline = 0;
 }
 
+function gameFinished(t) {
+  if (!t.started) return false;
+  if (t.game === 'fly') return t.state?.phase === 'game-over';
+  if (GAME_DEFS[t.game].auth) return !!t.state?.finished;
+  const view = t.views?._spec ?? t.views?.default;
+  // 井字棋含和棋，跳棋仅有 winner。军棋的单方出局不能等同于整局结束。
+  return t.game === 'tictactoe' || t.game === 'checkers' ? !!view?.winner : !!view?.over;
+}
+
+function resetReleaseTimers(t) {
+  clearTimeout(t.releaseTimer);
+  clearTimeout(t.abandonedTimer);
+  t.releaseTimer = t.abandonedTimer = null;
+  t.releaseAt = 0;
+}
+
+function abandoned(t) {
+  // 中继棋局由房主主页面推进，客人和手柄不能代替它发布局面。
+  if (!GAME_DEFS[t.game].auth) return !t.clients.has(t.hostToken);
+  for (const [token, member] of t.members) {
+    if ((member.seat || token === t.hostToken) && isParentOnline(t, token)) return false;
+  }
+  return true;
+}
+
+function updateReleaseTimers(t) {
+  if (!t.started || t.releaseAt || tables.get(t.key) !== t) return;
+  if (gameFinished(t)) {
+    clearTimeout(t.abandonedTimer);
+    t.abandonedTimer = null;
+    t.releaseAt = Date.now() + REMATCH_MS;
+    t.releaseTimer = setTimeout(() => {
+      if (tables.get(t.key) === t) closeTable(t, '本局已结束，桌子已释放');
+    }, REMATCH_MS);
+    t.releaseTimer.unref();
+  } else if (!abandoned(t)) {
+    clearTimeout(t.abandonedTimer);
+    t.abandonedTimer = null;
+  } else if (!t.abandonedTimer) {
+    t.abandonedTimer = setTimeout(() => {
+      t.abandonedTimer = null;
+      if (tables.get(t.key) === t && abandoned(t)) closeTable(t, '对局长时间无人连接，桌子已释放');
+    }, ABANDONED_TABLE_MS);
+    t.abandonedTimer.unref();
+  }
+}
+
 function closeTable(t, reason = '') {
+  if (tables.get(t.key) !== t) return;
+  resetReleaseTimers(t);
   clearTimers(t);
   clearTurnTimer(t);
   for (const timer of t.disconnects?.values?.() ?? []) clearTimeout(timer);
@@ -375,6 +428,7 @@ function publicTable(t, token) {
     controllers,
     rules: t.rules,
     started: t.started,
+    releaseAt: t.releaseAt,
     startedAt: t.startedAt,
     pendingUndo: t.pendingUndo || null,
     state,
@@ -420,6 +474,7 @@ function tableSummary(t) {
     humans,
     ai,
     started: t.started,
+    releaseAt: t.releaseAt,
     hasPassword: !!t.password,
     online: t.clients.size,
     hostName: t.members.get(t.hostToken)?.name ?? '',
@@ -438,6 +493,7 @@ function emptySummary(game, id) {
     humans: 0,
     ai: 0,
     started: false,
+    releaseAt: 0,
     hasPassword: false,
     online: 0,
     hostName: '',
@@ -458,6 +514,7 @@ function listActiveTables() {
   const out = [];
   for (const t of tables.values()) {
     if (t.members.size === 0 && t.clients.size === 0) continue;
+    if (t.releaseAt) continue;
     const sum = tableSummary(t);
     if (sum.occupied === 0 && !sum.started && sum.online === 0) continue;
     out.push(sum);
@@ -471,8 +528,8 @@ function listActiveTables() {
 }
 
 function broadcast(t, events = [], privateSender = null) {
+  updateReleaseTimers(t);
   t.version += 1;
-  t.updatedAt = Date.now();
   for (const [tok, res] of t.clients) {
     if (privateSender && tok !== privateSender && tok !== t.hostToken) continue;
     try {
@@ -632,6 +689,7 @@ function startGame(t) {
   if (def.auth && !core) throw httpError(503, '房间服务未就绪');
   clearTimers(t);
   clearTurnTimer(t);
+  resetReleaseTimers(t);
   t.autoSeats = new Map();
   t.lastActorSeat = null;
   t.pendingUndo = null;
@@ -679,6 +737,7 @@ async function handleSit(req, res, game, id) {
   if (t && t.password && String(body.password ?? '').trim() !== t.password) {
     return sendJson(res, 403, { error: '这张桌子设置了密码', needPassword: true });
   }
+  if (t?.releaseAt) return sendJson(res, 409, { error: '本局已结束，请等桌子释放后再入座' });
   const mode = body.mode === 'watch' ? 'watch' : 'sit';
   if (mode === 'sit' && t?.started) {
     return sendJson(res, 409, { error: '这桌已经开局了，可以观战', started: true });
@@ -706,13 +765,14 @@ async function handleSit(req, res, game, id) {
     if (!t.hostToken || !t.members.has(t.hostToken)) t.hostToken = token;
   }
   if (!t.createdAt) t.createdAt = Date.now();
-  t.updatedAt = Date.now();
+  // 入座后若页面在建立 SSE 前关闭，也要回收这次入座。
+  scheduleDisconnectTimer(t, token, true);
   sendJson(res, 200, { token, room: publicTable(t, token) });
   broadcast(t);
 }
 
 /** 主会话与它所有手柄都不在线时，才启动宽限释放 / 对局掉线接管计时 */
-function scheduleDisconnectTimer(t, parentToken) {
+function scheduleDisconnectTimer(t, parentToken, initial = false) {
   if (!t.disconnects) t.disconnects = new Map();
   if (t.disconnects.has(parentToken)) return;
   const member = t.members.get(parentToken);
@@ -720,7 +780,8 @@ function scheduleDisconnectTimer(t, parentToken) {
   const seat = member.seat;
   const cur = seat ? t.seats[seat] : null;
   const ownsSeat = !!(seat && cur?.kind === 'human' && cur.token === parentToken);
-  const graceMs = t.started && ownsSeat ? OFFLINE_TAKEOVER_MS : DISCONNECT_GRACE_MS;
+  const graceMs = initial ? ABANDONED_TABLE_MS :
+    t.started && ownsSeat ? OFFLINE_TAKEOVER_MS : DISCONNECT_GRACE_MS;
   const timer = setTimeout(() => {
     t.disconnects.delete(parentToken);
     if (tables.get(t.key) !== t || !t.members.has(parentToken)) return;
@@ -775,7 +836,7 @@ function releaseMember(t, token) {
     t.disconnects.delete(token);
   }
   if (token === t.hostToken) {
-    if (t.started && !def.auth) {
+    if (t.releaseAt || (t.started && !def.auth)) {
       closeTable(t, '房主离开了，本局结束');
       return;
     }
@@ -958,10 +1019,12 @@ function handleAction(t, body) {
     broadcast(t, [{ type: 'again' }]);
     return;
   }
+  if (t.releaseAt && action === 'intent') throw httpError(409, '本局已经结束');
   if (action === 'publish') {
     needHost();
     if (!t.started) throw httpError(409, '对局还没有开始');
     if (def.auth) throw httpError(400, '该游戏由服务端判定，不需要上传状态');
+    if (t.releaseAt) return; // 刷新重发或迟到快照不能重置终局或延长保留时间。
     // 只接受更新的整局快照，避免并发请求乱序回滚棋盘。
     const seq = body.publishSeq ?? t.publishSeq + 1;
     if (!Number.isSafeInteger(seq) || seq <= t.publishSeq) return;
@@ -1252,6 +1315,7 @@ async function handleApi(req, res, pathname, url) {
       });
       res.write('retry: 1500\n\n');
       t.clients.set(token, res);
+      updateReleaseTimers(t);
       const sess0 = resolveSession(t, token);
       const parentToken = sess0 ? sess0.parentToken : token;
       // 重连 / 刷新（主设备或手柄）：取消该座位待执行的断线计时
@@ -1298,6 +1362,7 @@ async function handleApi(req, res, pathname, url) {
         if (t.clients.get(token) !== res) return;
         t.clients.delete(token);
         if (tables.get(t.key) !== t) return;
+        updateReleaseTimers(t);
         const s = resolveSession(t, token);
         if (!s) return; // 主会话已离开 / 手柄已被踢出
         if (s.controller) {
@@ -1318,7 +1383,7 @@ async function handleApi(req, res, pathname, url) {
 // 定期清理长时间没人用的空桌
 const cleanupTimer = setInterval(() => {
   const now = Date.now();
-  for (const [key, t] of tables) {
+  for (const t of tables.values()) {
     for (const [code, info] of [...(t.controlCodes || [])]) {
       if (now > info.expiresAt) t.controlCodes.delete(code);
     }
@@ -1326,8 +1391,6 @@ const cleanupTimer = setInterval(() => {
       if (!t.members.has(c.parentToken)) removeController(t, ctok, '座位主人已离开，手柄已断开');
     }
     if (t.members.size === 0 && t.clients.size === 0) {
-      tables.delete(key);
-    } else if (t.clients.size === 0 && now - t.updatedAt > ROOM_TTL_MS) {
       closeTable(t);
     }
   }

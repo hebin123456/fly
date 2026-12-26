@@ -1177,9 +1177,12 @@ try {
   // ================================================================ 主页活跃桌子列表
   console.log('主页活跃桌子');
   await page.nav(ORIGIN + '/');
-  await page.waitFor('活跃桌子列表', `document.querySelectorAll('#rooms-list .rooms-row').length >= 9`);
+  await page.waitFor('活跃桌子列表', `document.querySelectorAll('#rooms-list .rooms-row').length > 0`);
   const active = await page.js(`(() => ({ rows: document.querySelectorAll('#rooms-list .rooms-row').length, text: document.getElementById('rooms-list').textContent.slice(0, 400) }))()`);
-  check('主页列出 9 个已开局的活跃桌子', active.rows >= 9, JSON.stringify(active).slice(0, 200));
+  const live = await (await fetch(ORIGIN + '/api/tables')).json();
+  check('主页只列出活跃桌子，不展示已结束的棋局',
+    active.rows > 0 && active.rows === live.tables.length && live.tables.every(t => !t.releaseAt)
+    && !live.tables.some(t => t.game === 'gomoku' && t.table === 1), JSON.stringify(active).slice(0, 200));
   await page.shot('hub-active.png');
 
   // ================================================================ 双人联机：井字棋（relay）

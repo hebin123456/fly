@@ -13,7 +13,7 @@
     "test:relay": "node --test tests/military.test.mjs tests/relay-games.test.mjs",
     "simulate": "tsx tests/simulate.ts",
     "e2e": "node tests/lobby-e2e.mjs",
-    "test:api": "node tests/tables.test.mjs && node tests/timers.test.mjs && node tests/controller.test.mjs",
+    "test:api": "node tests/tables.test.mjs && node tests/timers.test.mjs && node tests/controller.test.mjs && node --test tests/release.test.mjs",
     "test:e2e": "node tests/lobby-e2e.mjs && node tests/timers-e2e.mjs && node tests/pad-e2e.mjs",
     "serve": "python -m http.server 5123 --directory dist --bind 127.0.0.1",
     "room-server": "node scripts/run-room-server.mjs",

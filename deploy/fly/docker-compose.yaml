@@ -10,6 +10,8 @@ services:
     environment:
       NODE_ENV: "production"
       PORT: "3000"
+      REMATCH_MS: "${REMATCH_MS:-60000}"
+      ABANDONED_TABLE_MS: "${ABANDONED_TABLE_MS:-120000}"
       PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
     volumes:
       - ./app/server.mjs:/app/server.mjs:ro
