@@ -1506,11 +1506,47 @@ try {
   await pwA.close();
   await pwB.close();
 
+  // 多人排名和桌内设置
+  const racers = [await newTab(), await newTab(), await newTab()];
+  const [pilot, second, third] = racers;
+  await pilot.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 660, deviceScaleFactor: 1, mobile: true });
+  for (const racer of racers) {
+    await racer.nav(ORIGIN + '/fly/?table=8');
+    await racer.waitFor('飞行棋入座', '!!window.__fxq?.lobby().room?.mySeat');
+  }
+  check('默认只决出第一名', await pilot.js(`document.querySelector('[data-rule-val="first"]').ariaPressed === 'true'`));
+  for (const value of ['all', 'five-or-six', 'rain', 'thunder']) {
+    const selector = `[data-rule-val="${value}"]`;
+    await pilot.click(selector);
+    check(`房主选择 ${value} 后同步给客端`, !!await second.waitFor(value, `document.querySelector('${selector}:disabled')?.ariaPressed === 'true'`, 3000));
+  }
+  check('手机规则卡图标加载且无横向溢出', await pilot.js(`[...document.querySelectorAll('.tbl-opt')].every(el =>
+    el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth && el.querySelector('img').naturalWidth > 0)`));
+  await pilot.js(`document.querySelector('.tbl-rules-box').scrollIntoView({block:'center'})`);
+  await pilot.shot('fly-ranking-rules.png');
+  await pilot.click('#tbl-start');
+  for (const racer of [third, second]) {
+    await racer.waitFor('全排名开局', 'window.__fxq.state()?.rules.ranking === "all"');
+    await racer.click('#btn-resign');
+    await racer.click('#btn-resign');
+    if (racer === third) {
+      check('已认输的玩家看到名次，不能重复认输，比赛继续', !!await racer.waitFor('第三名',
+        `document.querySelector('.rank-badge')?.textContent.includes('第 3 名') &&
+         document.querySelector('#btn-resign').classList.contains('hidden') && window.__fxq.state().phase !== 'game-over'`));
+    }
+  }
+  check('房主看到三人排名及两位认输者', !!await pilot.waitFor('完整成绩',
+    `document.querySelectorAll('.race-results li').length === 3 && document.querySelector('.race-results').textContent.split('认输').length === 3`));
+  await sleep(420);
+  await pilot.shot('fly-ranking-results.png');
+  check('排名模式无脚本报错', racers.every(tab => !tab.logs.length), racers.flatMap(tab => tab.logs));
+  for (const racer of racers) await racer.close();
+
   const demo = await newTab();
-  await demo.nav(ORIGIN + '/fly/?auto=1&table=9&h=ai&ai=easy&stack=1');
+  await demo.nav(ORIGIN + '/fly/?auto=1&table=9&h=ai&ai=easy&stack=1&ranking=all');
   const auto = await demo.waitFor('飞行棋四电脑自动开局', `(() => {
     const room = window.__fxq?.lobby()?.room;
-    return room?.table === 9 && room.isHost && !room.mySeat && room.state?.rules.stack
+    return room?.table === 9 && room.isHost && !room.mySeat && room.state?.rules.stack && room.state.rules.ranking === 'all'
       && room.state.players.length === 4 && room.state.players.every(p => p.kind === 'ai')
       && room.state.rollCount > 0;
   })()`, 10000);

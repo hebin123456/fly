@@ -12,6 +12,7 @@ export interface SeatDef {
 }
 
 export interface RuleOption {
+  icon?: string;
   value: string;
   label: string;
   desc?: string;
@@ -1090,7 +1091,7 @@ export class TableLobby {
       .map((def) => {
         const cur = this.ruleValue(def);
         if (def.type === 'toggle') {
-          return `<div class="tbl-rule-row">
+          return `<div class="tbl-rule-row" data-rule-group="${esc(def.key)}">
             <div class="tbl-rule-name"><b>${esc(def.label)}</b>${def.desc ? `<small>${esc(def.desc)}</small>` : ''}</div>
             <button type="button" class="tbl-toggle${cur ? ' on' : ''}" data-rule-key="${esc(def.key)}" data-rule-type="toggle" ${locked ? 'disabled' : ''} aria-pressed="${!!cur}">
               <span class="tbl-toggle-dot"></span>${cur ? '已开启' : '已关闭'}
@@ -1102,11 +1103,12 @@ export class TableLobby {
           .map((o) => {
             const on = def.type === 'multi' ? (cur as string[]).includes(o.value) : String(cur) === String(o.value);
             return `<button type="button" class="tbl-opt${on ? ' on' : ''}" data-rule-key="${esc(def.key)}" data-rule-type="${def.type}" data-rule-val="${esc(o.value)}" ${locked ? 'disabled' : ''} aria-pressed="${on}">
+              ${o.icon ? `<img class="tbl-opt-icon" src="${esc(o.icon)}" alt="" />` : ''}
               <b>${esc(o.label)}</b>${o.desc ? `<small>${esc(o.desc)}</small>` : ''}
             </button>`;
           })
           .join('');
-        return `<div class="tbl-rule-row">
+        return `<div class="tbl-rule-row" data-rule-group="${esc(def.key)}">
           <div class="tbl-rule-name"><b>${esc(def.label)}</b>${def.desc ? `<small>${esc(def.desc)}</small>` : ''}</div>
           <div class="tbl-rule-opts">${btns}</div>
         </div>`;

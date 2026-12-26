@@ -163,7 +163,7 @@ const GAME_DEFS = {
     min: 2,
     allSeats: false,
     auth: true,
-    rules: () => ({ launch: 'six-only', weathers: [], stack: false }),
+    rules: () => ({ launch: 'six-only', ranking: 'first', weathers: [], stack: false }),
   },
   gomoku: { seats: ['black', 'white'], min: 2, allSeats: true, auth: true, rules: () => ({ renju: true }) },
   reversi: { seats: ['black', 'white'], min: 2, allSeats: true, auth: true, rules: () => ({}) },
@@ -588,6 +588,7 @@ function applyRules(t, raw) {
   const r = t.rules;
   if (t.game === 'fly') {
     if (body.launch === 'six-only' || body.launch === 'five-or-six') r.launch = body.launch;
+    if (body.ranking === 'all' || body.ranking === 'first') r.ranking = body.ranking;
     if (Array.isArray(body.weathers)) r.weathers = WEATHER_KEYS.filter((k) => body.weathers.includes(k));
     if (typeof body.stack === 'boolean') r.stack = body.stack;
   } else if (t.game === 'gomoku') {
@@ -758,7 +759,7 @@ function startGame(t) {
     const firstHuman = cfg.find((x) => x.kind === 'human')?.color;
     t.state = core.createGame(
       cfg,
-      { launch: t.rules.launch, weathers: t.rules.weathers ?? [], stack: !!t.rules.stack },
+      t.rules,
       firstHuman,
     );
     t.rng = core.mulberry32((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
@@ -855,6 +856,9 @@ function releaseMember(t, token) {
   if (seat) {
     const cur = t.seats[seat];
     if (cur?.kind === 'human' && cur.token === token) {
+      if (t.game === 'fly' && t.state?.standings.includes(seat)) {
+        t.state.players.find(p => p.color === seat).rankedName = member.name;
+      }
       // 对局中离开：座位交给电脑，游戏继续（relay 的房主离开则整桌关闭）
       t.seats[seat] = t.started ? { kind: 'ai', difficulty: 'medium' } : null;
     }
@@ -1156,11 +1160,22 @@ function handleAction(t, body) {
       const seat = member.seat;
       const players = t.state.players || [];
       if (!players.some((pl) => pl.color === seat)) throw httpError(403, '座位无效');
+      if (t.state.rules.ranking === 'all') {
+        if (t.state.standings.includes(seat)) throw httpError(409, '已确定名次，不能再认输');
+        const wasActor = authActorSeat(t) === seat;
+        const res = core.resignRace(t.state, seat, t.rng);
+        t.state = res.state;
+        clearAutoSeat(t, seat);
+        if (wasActor || t.state.phase === 'game-over') scheduleAi(t);
+        broadcast(t, res.events);
+        return;
+      }
       const scoreOf = (pl) =>
         pl.planes.reduce((a, q) => a + (q.status === 'finished' ? 100 : q.status === 'track' ? Math.max(1, q.pos) : 0), 0);
       const others = players.filter((pl) => pl.color !== seat).sort((a, b) => scoreOf(b) - scoreOf(a));
       const winner = others[0]?.color || null;
-      t.state = { ...t.state, phase: 'game-over', winner, resignedBy: seat };
+      t.state = { ...t.state, phase: 'game-over', winner, resignedBy: seat, resigned: [seat],
+        standings: players.map((_, i) => i === 0 ? winner : null), legalMoves: [], sixStreak: 0 };
       clearTimers(t);
       clearTurnTimer(t);
       broadcast(t, [{ type: 'resign', seat, winner }]);

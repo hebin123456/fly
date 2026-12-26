@@ -708,6 +708,40 @@ try {
   check('飞行棋认输：对局结束并判对手获胜', r.status === 200 && r.body.room?.state?.phase === 'game-over' && r.body.room?.state?.winner === flyFoe && r.body.room?.state?.resignedBy === flySeat, JSON.stringify({ phase: r.body.room?.state?.phase, w: r.body.room?.state?.winner, by: r.body.room?.state?.resignedBy }));
   await act('fly', 10, hflyU, 'close');
 
+  // 全排名只在所有名次确定后才进入保留期，再来一局不继承上局成绩。
+  const pilots = [];
+  for (const seat of ['yellow', 'blue', 'green', 'red']) {
+    r = await sit('fly', 10, { seat, name: '飞行员' + seat });
+    pilots.push(r.body.token);
+  }
+  const pilotAct = (idx, action, extra) => act('fly', 10, pilots[idx], action, extra);
+  check('新桌默认仅决出第一名', r.body.room?.rules.ranking === 'first');
+  const rankAll = { rules: { ranking: 'all' } };
+  r = await pilotAct(1, 'set-rules', rankAll);
+  check('只有房主能开启全排名', r.status === 403);
+  await pilotAct(0, 'set-rules', rankAll);
+  r = await pilotAct(0, 'start');
+  check('服务端以全排名模式开局', r.body.room?.state.rules.ranking === 'all');
+  r = await pilotAct(0, 'set-rules', { rules: { ranking: 'first' } });
+  check('开局后不可改变排名方式', r.status === 409);
+  r = await pilotAct(0, 'resign');
+  check('当前玩家认输后其他人继续，不释放桌子', !r.body.room?.releaseAt &&
+    r.body.room?.state.players[r.body.room.state.turn].color === 'blue' && r.body.room.state.standings[3] === 'yellow');
+  r = await pilotAct(0, 'resign');
+  check('同一玩家不可重复认输', r.status === 409);
+  await pilotAct(3, 'resign');
+  await pilotAct(3, 'leave');
+  r = await pilotAct(2, 'resign');
+  check('全部确定名次后进入桌子保留期', r.body.room?.releaseAt > 0 &&
+    r.body.room.state.phase === 'game-over' && r.body.room.state.winner === 'blue' &&
+    r.body.room.state.standings.join() === 'blue,green,red,yellow');
+  check('已确定名次后离开仍保留原名', r.body.room?.state.players.find(p => p.color === 'red').rankedName === '飞行员red');
+  r = await pilotAct(0, 'again');
+  check('再来一局保留排名规则、清空成绩和释放计时', r.body.room?.state.rules.ranking === 'all' &&
+    r.body.room.state.standings.every(c => c === null) && !r.body.room.state.resigned.length &&
+    !r.body.room.releaseAt && r.body.room.state.players.every(p => !p.rankedName));
+  await pilotAct(0, 'close');
+
   for (const [game, aiSeat, tb] of [['army', 'black', 4], ['checkers', 'blue', 4], ['jungle', 'blue', 4]]) {
     r = await sit(game, tb, { name: '先手规则' });
     const tok = r.body.token;

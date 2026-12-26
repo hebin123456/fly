@@ -21,7 +21,6 @@ import type {
   Move,
   PlayerState,
   RuleConfig,
-  WeatherKey,
 } from './core';
 import { BoardView } from './ui/board-view';
 import { DiceView } from './ui/dice-view';
@@ -34,6 +33,7 @@ import {
   labelOfPlayer,
   planeSvg,
 } from './ui/meta';
+import { flightRules } from './ui/flight-rules';
 import { mountTableLobby } from './ui/table-lobby';
 import type { TableEvent, TableLobby, TableRoom } from './ui/table-lobby';
 
@@ -125,7 +125,12 @@ function esc(s: string): string {
   return s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch] ?? ch);
 }
 
+function placeOf(state: GameState, seat?: string | null): number {
+  return seat ? state.standings.indexOf(seat as ColorKey) + 1 : 0;
+}
+
 function nameOf(p: PlayerState): string {
+  if (p.rankedName) return p.rankedName;
   if (roomInfo) {
     const s = roomInfo.seats[p.color];
     if (s?.kind === 'human') {
@@ -146,6 +151,7 @@ function isMyActor(actor: PlayerState): boolean {
 /** 对局顶栏规则小标签文案 */
 function ruleChipText(rules: RuleConfig): string {
   const parts = [rules.launch === 'six-only' ? '出子：仅 6 点' : '出子：5 或 6 点'];
+  if (rules.ranking === 'all') parts.unshift('全部名次');
   const wx = WEATHER_KEYS.filter((k) => (rules.weathers ?? []).includes(k));
   if (wx.length) parts.push(`天气：${wx.map((k) => WEATHER_META[k].short).join('/')}`);
   if (rules.stack) parts.push('叠子：开');
@@ -181,7 +187,11 @@ function handleEvents(events: GameEvent[], before: GameState, after: GameState):
         : `${esc(nameOf(pl))} 掷出 6 点，再掷一次`);
     } else if (ev.type === 'move') {
       describeMove(after, ev.color, ev.move, before);
-    } else if (ev.type === 'win') {
+    } else if (ev.type === 'rank') {
+      addLog(ev.color, `${esc(nameOf(playerByColor(after, ev.color)))} 完成比赛，获得第 ${ev.place} 名！`, 'big');
+    } else if (ev.type === 'resign') {
+      addLog(ev.seat, `${esc(nameOf(playerByColor(after, ev.seat)))} 认输`);
+    } else if (ev.type === 'win' && after.rules.ranking !== 'all') {
       const pl = playerByColor(after, ev.color);
       addLog(ev.color, `${esc(nameOf(pl))} 让 4 架飞机全部到达终点，获胜！`, 'big');
     } else if (ev.type === 'weather-spawn') {
@@ -287,6 +297,7 @@ function refreshPlayers(): void {
     .map((p, idx) => {
       const m = COLOR_META[p.color];
       const cur = idx === game!.turn && game!.phase !== 'game-over';
+      const place = placeOf(game!, p.color);
       const fins = finishedCount(p);
       const dots = [0, 1, 2, 3]
         .map((i) => `<span class="p-fin${i < fins ? ' on' : ''}"${i < fins ? ` style="background:${m.css}"` : ''}></span>`)
@@ -295,8 +306,9 @@ function refreshPlayers(): void {
         <li class="p-row${cur ? ' current' : ''}">
           <span class="p-dot" style="background:${m.css}">${planeSvg('#fff', 16)}</span>
           <div class="p-main"><b>${esc(nameOf(p))}</b><small>${m.name} · ${m.seat}</small></div>
-          <div class="p-prog">${dots}</div>
-          <span class="p-count">${fins}/4</span>
+          ${place
+            ? `<span class="rank-badge">${game!.resigned.includes(p.color) ? '认输 · ' : ''}第 ${place} 名</span>`
+            : `<div class="p-prog">${dots}</div><span class="p-count">${fins}/4</span>`}
         </li>`;
     })
     .join('');
@@ -310,7 +322,8 @@ function refresh(): void {
   const name = nameOf(actor);
   const over = game.phase === 'game-over';
   btnRestart.disabled = !roomInfo?.isHost || !over;
-  btnResign?.classList.toggle('hidden', !roomInfo?.started || !roomInfo?.mySeat || over);
+  const myPlace = placeOf(game, roomInfo?.mySeat);
+  btnResign?.classList.toggle('hidden', !roomInfo?.started || !roomInfo?.mySeat || over || !!myPlace);
 
   // 回合标题
   turnName.textContent = over ? '本局结束' : human ? '你的回合' : `${name} 的回合`;
@@ -355,6 +368,7 @@ function refresh(): void {
 
   // 提示
   if (over) setHint('');
+  else if (myPlace) setHint(`你的名次已确定为第 ${myPlace} 名，其他玩家继续比赛。`);
   else if (game.phase === 'await-move' && human) setHint('点击闪烁的飞机（或直接点击落点标记）来移动它。');
   else if (game.phase === 'await-roll' && human) setHint(game.sixStreak > 0 ? '掷出 6 点，再掷一次！' : '', game.sixStreak > 0 ? 'good' : '');
   else setHint('');
@@ -480,7 +494,7 @@ function updateShakeButton(): void {
   if (!btnShake) return;
   const over = !game || game.phase === 'game-over';
   const show =
-    !!roomInfo && roomInfo.started && !!roomInfo.mySeat && game && !over && (roomInfo.isController || isTouchDevice());
+    !!roomInfo && roomInfo.started && !!roomInfo.mySeat && game && !over && !placeOf(game, roomInfo.mySeat) && (roomInfo.isController || isTouchDevice());
   btnShake.classList.toggle('hidden', !show);
   if (!show) return;
   btnShake.classList.remove('on');
@@ -520,6 +534,7 @@ let resignArmed = false;
 let resignTimer: number | null = null;
 btnResign?.addEventListener('click', () => {
   if (!roomInfo?.started || !roomInfo.mySeat || !game || game.phase === 'game-over') return;
+  if (placeOf(game, roomInfo.mySeat)) return;
   if (!resignArmed) {
     resignArmed = true;
     btnResign.textContent = '再点确认认输';
@@ -566,8 +581,7 @@ function exitGame(): void {
 
 function enterRoomGame(room: TableRoom): void {
   if (!room.state) return;
-  const rules = room.rules as { launch?: LaunchRule; weathers?: WeatherKey[]; stack?: boolean };
-  lastRules = { launch: rules.launch ?? 'six-only', weathers: rules.weathers ?? [], stack: !!rules.stack };
+  lastRules = (room.state as GameState).rules;
   resetSession();
   enteredStartedAt = room.startedAt;
   game = room.state as GameState;
@@ -705,8 +719,19 @@ function showRoomResult(): void {
   const timeText = sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`;
   const title = mineWon ? '你赢了！' : `${nameOf(win)} 获胜`;
   const resigner = game.resignedBy;
-  const sub = resigner
-    ? `${COLOR_META[resigner].name}方认输，${nameOf(win)} 获胜。`
+  const state = game;
+  const all = state.rules.ranking === 'all';
+  const myPlace = placeOf(state, roomInfo.mySeat);
+  const results = all ? `<ol class="race-results" aria-label="本局排名">${state.standings.map((color, i) => {
+    if (!color) return '';
+    const meta = COLOR_META[color];
+    const player = playerByColor(state, color);
+    const status = state.resigned.includes(color) ? '认输' : finishedCount(player) === 4 ? '完赛' : '自动定名次';
+    return `<li><b>第 ${i + 1} 名</b><span style="color:${meta.css}">${meta.name}</span>
+      <strong>${esc(nameOf(player))}</strong><small>${status}</small></li>`;
+  }).join('')}</ol>` : '';
+  const sub = all ? (myPlace ? `你获得了第 ${myPlace} 名` : '所有名次已确定') : resigner
+    ? `${COLOR_META[resigner].name}认输，${nameOf(win)} 获胜。`
     : mineWon
       ? `你执${m.name}率先让 4 架飞机全部到达终点，太棒了！`
       : `${m.name}的「${nameOf(win)}」率先把 4 架飞机全部送回了终点。`;
@@ -718,6 +743,7 @@ function showRoomResult(): void {
       <div class="result-badge" style="background:${m.css};box-shadow:0 16px 32px ${hexToRgba(m.css, 0.45)}">${planeSvg('#fff', 42)}</div>
       <h2 class="result-title">${mineWon ? '🎉 ' : ''}${esc(title)}</h2>
       <p class="result-sub">${esc(sub)}</p>
+      ${results}
       <div class="result-stats">
         <div class="rs"><b>${game.rollCount}</b><small>总掷骰次数</small></div>
         <div class="rs"><b>${timeText}</b><small>本局用时</small></div>
@@ -738,7 +764,7 @@ function showRoomResult(): void {
 }
 
 // ---------------------------------------------------------------- 启动
-const RULES_HTML = `<b>规则摘要</b>：每人 4 架飞机，先让 4 架全部刚好到达直道最后一格（带五角星回停机坪）者胜。掷 6 起飞到门口并可再投一次，也可在开局前开启 5 点起飞；落到本色格跳 4 格（直道门口不再跳）；走到航道入口若撞机则停下，否则直飞 12 格，飞过归位直道的条纹格时也会撞机；直道必须刚好到达，多出原路回退；撞机时守方不多于攻方，守方回停机坪；守方多 1 架，双方都回停机坪；守方多 2 架及以上，只有攻方回停机坪。`;
+const RULES_HTML = `<b>规则摘要</b>：每人 4 架飞机，先让 4 架全部刚好到达直道最后一格（带五角星回停机坪）者胜。默认只决出第一名。选择「决出所有名次」时，完赛者按顺序排名，认输者排在剩余名次的最后，剩一人时自动确定其名次。掷 6 起飞到门口并可再投一次，也可在开局前开启 5 点起飞；落到本色格跳 4 格（直道门口不再跳）；走到航道入口若撞机则停下，否则直飞 12 格，飞过归位直道的条纹格时也会撞机；直道必须刚好到达，多出原路回退；撞机时守方不多于攻方，守方回停机坪；守方多 1 架，双方都回停机坪；守方多 2 架及以上，只有攻方回停机坪。`;
 
 async function boot(): Promise<void> {
   gameBoard = new BoardView();
@@ -767,36 +793,7 @@ async function boot(): Promise<void> {
     accent: '#1f8ed6',
     seats: SEAT_ORDER.map((c) => ({ key: c, label: COLOR_META[c].name, color: COLOR_META[c].css })),
     minPlayers: 2,
-    rules: [
-      {
-        key: 'launch',
-        label: '出子规则',
-        desc: '决定掷出多少点才能让飞机从停机坪起飞',
-        type: 'radio',
-        options: [
-          { value: 'six-only', label: '仅 6 点可出子', desc: '经典规则：只有掷出 6 点才能起飞；掷出 6 点走完后可再掷一次。' },
-          { value: 'five-or-six', label: '5 或 6 点可出子', desc: '掷出 5 点或 6 点都可以起飞；连投只限 6 点。' },
-        ],
-      },
-      {
-        key: 'weathers',
-        label: '天气（可多选，默认关闭）',
-        desc: '只随机出现在外圈跑道（直道内不会出现），每种天气同时最多一个，概率不高，踩中即消失',
-        type: 'multi',
-        options: [
-          { value: 'rain', label: '下雨', desc: '停在该格的己方飞机下一回合暂停（其它飞机照常走）' },
-          { value: 'typhoon', label: '台风', desc: '走到该格的飞机被随机吹到外圈其它格（不会吹进直道）' },
-          { value: 'thunder', label: '打雷', desc: '走到该格的飞机被直接劈回停机坪' },
-        ],
-      },
-      {
-        key: 'stack',
-        label: '多架飞机一起走（叠子编队）',
-        desc: '默认关闭。开启后同色飞机在外圈或归位直道同一格相遇才能叠子，掷一次骰子整叠一起走；门垫起飞不能叠。',
-        type: 'toggle',
-      },
-    ],
-    rulesNote: '以上规则只有房主可以在开局前修改，修改后自动同步给同桌所有人。',
+    rules: flightRules,
     rulesHtml: RULES_HTML,
     onRoom: onLobbyRoom,
     onLeave: () => {
@@ -863,7 +860,8 @@ async function handleAutoStart(): Promise<void> {
         await lobby.action('set-ai', { seat: CLOCKWISE[(idx + step) % 4], difficulty: levels[k++] });
       }
     }
-    await lobby.action('set-rules', { rules: { launch: rule, weathers, stack } });
+    const ranking = q.get('ranking') === 'all' ? 'all' : 'first';
+    await lobby.action('set-rules', { rules: { launch: rule, weathers, stack, ranking } });
     await lobby.action('start');
   } catch (err) {
     console.error('[auto]', err);

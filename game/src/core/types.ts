@@ -15,6 +15,8 @@ export const WEATHER_KEYS: WeatherKey[] = ['rain', 'typhoon', 'thunder'];
 
 export interface RuleConfig {
   launch: LaunchRule;
+  /** first 为首位完成即结束，all 为决出所有名次 */
+  ranking?: 'first' | 'all';
   /** 启用哪些天气（默认全关） */
   weathers?: WeatherKey[];
   /** 多架同色飞机在外圈或归位直道同格可叠子编队一起走（默认关） */
@@ -55,6 +57,8 @@ export interface PlaneState {
 }
 
 export interface PlayerState {
+  /** 已取得名次后离桌，保留本局成绩归属 */
+  rankedName?: string;
   color: ColorKey;
   kind: SeatKind;
   difficulty?: AIDifficulty;
@@ -138,12 +142,15 @@ export interface GameState {
   rollCount: number;
   legalMoves: Move[];
   winner: ColorKey | null;
+  /** 按名次固定槽位，尚未确定的名次为 null。完成者从前排，认输者从后排。 */
+  standings: (ColorKey | null)[];
+  resigned: ColorKey[];
   /** 认输的座位（服务端判定认输结束时写入） */
   resignedBy?: ColorKey | null;
   /** 盘面上现有的天气（只在外圈，每种天气最多一个） */
   weathers: WeatherState[];
   /**
-   * 回合序号：每次轮到下一位玩家时 +1（掷出 6 连投不增加）。
+   * 回合序号：每经过一个座位 +1（包括跳过已定名次的座位）（掷出 6 连投不增加）。
    * 用于判断「下雨暂停一回合」：被淋到的飞机在 turnSerial === pausedSerial 的那个自己的回合不能移动。
    */
   turnSerial: number;
@@ -155,6 +162,8 @@ export type GameEvent =
   | { type: 'extra-roll'; color: ColorKey }
   | { type: 'turn'; color: ColorKey }
   | { type: 'move'; color: ColorKey; move: Move }
+  | { type: 'rank'; color: ColorKey; place: number }
+  | { type: 'resign'; seat: ColorKey; winner: ColorKey | null }
   | { type: 'win'; color: ColorKey }
   | { type: 'weather-spawn'; weather: WeatherState }
   | { type: 'weather-rain'; weather: MoveWeather; color: ColorKey }

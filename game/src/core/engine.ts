@@ -81,7 +81,12 @@ export function normalizeRules(rules: RuleConfig): Required<RuleConfig> {
   const weathers = Array.isArray(rules.weathers)
     ? WEATHER_KEYS.filter((k) => rules.weathers!.includes(k))
     : [];
-  return { launch: rules.launch === 'five-or-six' ? 'five-or-six' : 'six-only', weathers, stack: !!rules.stack };
+  return {
+    launch: rules.launch === 'five-or-six' ? 'five-or-six' : 'six-only',
+    ranking: rules.ranking === 'all' ? 'all' : 'first',
+    weathers,
+    stack: !!rules.stack,
+  };
 }
 
 function cloneState(state: GameState): GameState {
@@ -127,6 +132,8 @@ export function createGame(seats: SeatConfig[], rules: RuleConfig, firstColor?: 
     rollCount: 0,
     legalMoves: [],
     winner: null,
+    standings: players.map(() => null),
+    resigned: [],
     weathers: [],
     turnSerial: 0,
   };
@@ -431,7 +438,7 @@ function buildAdvanceMove(
 export function computeLegalMoves(state: GameState, rng: Rng = Math.random): Move[] {
   const player = state.players[state.turn];
   const dice = state.dice;
-  if (dice == null || state.phase === 'game-over') return [];
+  if (dice == null || state.phase === 'game-over' || state.standings.includes(player.color)) return [];
   const moves: Move[] = [];
   if (dice >= launchThreshold(state.rules)) {
     const hangarPlane = player.planes.find((p) => p.status === 'hangar');
@@ -485,14 +492,64 @@ function maybeSpawnWeather(state: GameState, rng: Rng, events: GameEvent[]): voi
   events.push({ type: 'weather-spawn', weather });
 }
 
-/** 轮到下一位玩家：turnSerial +1，并随机刷新天气 */
+/** 每跨过一个座位都推进序号，保证即使有人完赛，雨停仍对应下一次自己的回合。 */
 function nextPlayer(state: GameState, events: GameEvent[], rng: Rng): void {
   state.sixStreak = 0;
-  state.turn = (state.turn + 1) % state.players.length;
-  state.turnSerial += 1;
+  do {
+    state.turn = (state.turn + 1) % state.players.length;
+    state.turnSerial += 1;
+  } while (state.standings.includes(currentPlayer(state).color));
   state.phase = 'await-roll';
   events.push({ type: 'turn', color: state.players[state.turn].color });
   maybeSpawnWeather(state, rng, events);
+}
+
+function endRace(state: GameState, events: GameEvent[]): void {
+  state.phase = 'game-over';
+  state.legalMoves = [];
+  state.sixStreak = 0;
+  state.winner = state.standings[0]!;
+  events.push({ type: 'win', color: state.winner });
+}
+
+/** 只剩一位未定名次时直接结算，不让最后一人独自掷骰。 */
+function settleLast(state: GameState, events: GameEvent[]): boolean {
+  const remaining = state.players.filter(p => !state.standings.includes(p.color));
+  if (remaining.length !== 1) return false;
+  state.standings[state.standings.indexOf(null)] = remaining[0].color;
+  endRace(state, events);
+  return true;
+}
+
+/** 全排名模式的认输只退出本人的比赛，不改变其他玩家已经取得的名次。 */
+export function resignRace(state: GameState, seat: ColorKey, rng: Rng = Math.random): EngineResult {
+  if (state.phase === 'game-over' || state.rules.ranking !== 'all' || state.standings.includes(seat)) {
+    throw new Error('无法认输');
+  }
+  const next = cloneState(state);
+  const player = next.players.find(p => p.color === seat);
+  if (!player) throw new Error('座位无效');
+  next.resigned.push(seat);
+  next.standings[next.standings.lastIndexOf(null)] = seat;
+  const hadPlanes = player.planes.some(p => p.status === 'track');
+  for (const plane of player.planes) {
+    if (plane.status !== 'track') continue;
+    plane.status = 'hangar';
+    plane.pos = -1;
+    delete plane.pausedSerial;
+  }
+  const events: GameEvent[] = [];
+  if (!settleLast(next, events)) {
+    if (currentPlayer(next).color === seat) {
+      next.legalMoves = [];
+      nextPlayer(next, events, rng);
+    } else if (hadPlanes && next.phase === 'await-move') {
+      // 对手掷骰后有人认输，原先可能撞机的走法必须按清场后的棋盘重算。
+      next.legalMoves = computeLegalMoves(next, rng);
+    }
+  }
+  events.unshift({ type: 'resign', seat, winner: next.winner });
+  return { state: next, events };
 }
 
 /** 不能移动时：6 点保留掷骰权（再掷），否则轮到下一位 */
@@ -636,10 +693,14 @@ export function applyMove(state: GameState, submitted: Move, rng: Rng = Math.ran
 
   const finished = finishedCount(player);
   if (finished === player.planes.length) {
-    next.phase = 'game-over';
-    next.winner = player.color;
-    next.sixStreak = 0;
-    events.push({ type: 'win', color: player.color });
+    const index = next.standings.indexOf(null);
+    next.standings[index] = player.color;
+    if (next.rules.ranking === 'all') {
+      events.push({ type: 'rank', color: player.color, place: index + 1 });
+      if (!settleLast(next, events)) nextPlayer(next, events, rng);
+    } else {
+      endRace(next, events);
+    }
   } else if (next.dice === 6) {
     next.sixStreak += 1;
     next.phase = 'await-roll';

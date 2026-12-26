@@ -43,6 +43,7 @@ import {
   posOfCell,
   posToXY,
   ringColor,
+  resignRace,
   rollDice,
   yardSlotXY,
 } from '../src/core';
@@ -563,6 +564,103 @@ test('55 + 1 = 56 到达终点；4 架全部到达即获胜', () => {
   assert.equal(res.state.phase, 'game-over');
   assert.equal(res.state.winner, 'blue');
   assert.ok(res.events.some((e) => e.type === 'win' && e.color === 'blue'));
+});
+
+console.log('ranking');
+function race(count = 4): GameState {
+  return createGame(
+    ALL_COLORS.slice(0, count).map(color => ({ color, kind: 'ai', difficulty: 'medium' })),
+    { ...RULES_6, ranking: 'all' }, 'blue',
+  );
+}
+
+function finishWithSix(st: GameState) {
+  const actor = st.players[st.turn];
+  for (const p of actor.planes.slice(0, 3)) {
+    p.status = 'finished';
+    p.pos = FINISH_POS;
+  }
+  place(st, actor.color, 3, FINISH_POS - 6);
+  const rolled = rollDice(st, fixed(6)).state;
+  return applyMove(rolled, rolled.legalMoves[0], fixed(6));
+}
+
+test('不指定排名方式时第一位完赛即结束', () => {
+  const st = createGame(race().players, RULES_6);
+  assert.equal(st.rules.ranking, 'first');
+  const { state } = finishWithSix(st);
+  assert.equal(state.phase, 'game-over');
+  assert.deepEqual(state.standings, ['blue', null, null, null]);
+});
+
+test('四人全排名：完赛不连投，跳过已完赛的座位，最后一人自动定名次', () => {
+  const first = finishWithSix(race());
+  assert.deepEqual(first.state.standings, ['blue', null, null, null]);
+  assert.equal(first.state.turn, 1);
+  assert.equal(first.state.phase, 'await-roll');
+  assert.equal(first.state.winner, null);
+  assert.ok(first.events.some(e => e.type === 'rank' && e.place === 1));
+  assert.ok(!first.events.some(e => e.type === 'win' || e.type === 'extra-roll'));
+  const second = finishWithSix(first.state);
+  let st = second.state;
+  assert.equal(st.turn, 2);
+  // 模拟红方淋雨。即使跨过蓝、绿两席，仍应在下一个红方回合暂停。
+  st.players[2].planes[0].pausedSerial = st.turnSerial + 4;
+  st = rollDice(st, fixed(1)).state;
+  st = rollDice(st, fixed(1)).state;
+  assert.equal(st.turn, 2);
+  assert.ok(isPlanePaused(st, st.players[2].planes[0]));
+  const final = finishWithSix(st);
+  assert.deepEqual(final.state.standings, ['blue', 'green', 'red', 'yellow']);
+  assert.equal(final.state.phase, 'game-over');
+  assert.equal(final.state.winner, 'blue');
+  assert.equal(final.events.filter(e => e.type === 'win').length, 1);
+});
+
+test('认输清理在途飞机及撞机选项，保留当前玩家掷骰，名次从后往前排', () => {
+  let st = race();
+  place(st, 'blue', 0, 3);
+  place(st, 'red', 0, posOfCell('red', cellOfPos('blue', 5)));
+  st = rollDice(st, fixed(2)).state;
+  assert.equal(st.legalMoves[0].captured.length, 1);
+  const next = resignRace(st, 'red').state;
+  assert.equal(next.legalMoves[0].captured.length, 0);
+  assert.equal(next.dice, 2);
+  assert.deepEqual(next.standings, [null, null, null, 'red']);
+  assert.throws(() => resignRace(next, 'red'));
+  const after = resignRace(next, 'blue').state;
+  assert.equal(after.turn, 1);
+  assert.equal(after.legalMoves.length, 0);
+  assert.equal(after.phase, 'await-roll');
+  const final = finishWithSix(after).state;
+  assert.deepEqual(final.standings, ['green', 'yellow', 'blue', 'red']);
+  assert.equal(final.winner, 'green');
+});
+
+test('首位完赛后其他人认输不改变冠军', () => {
+  const st = finishWithSix(race()).state;
+  assert.throws(() => resignRace(st, 'blue'));
+  const next = resignRace(st, 'yellow').state;
+  const end = resignRace(next, 'green').state;
+  assert.deepEqual(end.standings, ['blue', 'red', 'green', 'yellow']);
+  assert.equal(end.winner, 'blue');
+});
+
+test('两到四名电脑在天气与叠子开启时都能决出完整名次', () => {
+  for (const count of [2, 3, 4]) {
+    let st = race(count);
+    st.rules.weathers = ['rain', 'typhoon', 'thunder'];
+    st.rules.stack = true;
+    const rng = mulberry32(902 + count);
+    for (let i = 0; i < 10000 && st.phase !== 'game-over'; i++) {
+      assert.ok(!st.standings.includes(st.players[st.turn].color));
+      st = st.phase === 'await-roll' ? rollDice(st, rng).state : applyMove(st, chooseMove(st, rng), rng).state;
+    }
+    assert.equal(st.phase, 'game-over');
+    assert.equal(st.winner, st.standings[0]);
+    assert.deepEqual(new Set(st.standings), new Set(st.players.map(p => p.color)));
+    assert.equal(st.players.filter(p => finishedCount(p) === 4).length, count - 1);
+  }
 });
 
 console.log('capture');
