@@ -4,90 +4,42 @@
  *  - medium 中级：贪心启发式（撞机 > 到终点 > 跳跃 > 起飞 > 推进），无风险意识
  *  - hard   高级：在贪心基础上加入「被撞风险评估」与更合理的收益权重
  */
-import {
-  DOOR_POS,
-  FINISH_POS,
-  LANE_START_POS,
-  RING_LAST_POS,
-  cellOfPos,
-  isJumpPos,
-  isRingPos,
-  posOfCell,
-} from './board';
-import { finishedCount } from './engine';
+import { LANE_START_POS } from './board';
+import { applyMove, computeLegalMoves, finishedCount } from './engine';
 import type { Rng } from './rng';
-import type { ColorKey, GameState, Move, PlayerState } from './types';
-
-interface SimPlane {
-  color: ColorKey;
-  id: number;
-  status: 'hangar' | 'track' | 'finished';
-  pos: number;
-}
-
-/** 模拟走完这一步之后，全部飞机的状态（用于高级 AI 的风险评估） */
-function simulate(state: GameState, move: Move): SimPlane[] {
-  const mover = state.players[state.turn];
-  const planes: SimPlane[] = [];
-  for (const p of state.players) {
-    for (const pl of p.planes) planes.push({ color: p.color, id: pl.id, status: pl.status, pos: pl.pos });
-  }
-  for (const id of move.planeIds?.length ? move.planeIds : [move.planeId]) {
-    const mine = planes.find((p) => p.color === mover.color && p.id === id)!;
-    if (move.kind === 'launch') {
-      mine.status = 'track';
-      mine.pos = DOOR_POS;
-    } else if (move.selfLost || move.weather?.home) {
-      mine.status = 'hangar';
-      mine.pos = -1;
-    } else if (move.finished) {
-      mine.status = 'finished';
-      mine.pos = FINISH_POS;
-    } else if (move.weather?.typhoonPos != null) {
-      mine.pos = move.weather.typhoonPos;
-    } else {
-      mine.pos = move.finalPos;
-    }
-  }
-  for (const cap of move.captured) {
-    const v = planes.find((p) => p.color === cap.color && p.id === cap.planeId);
-    if (v) {
-      v.status = 'hangar';
-      v.pos = -1;
-    }
-  }
-  return planes;
-}
+import type { GameState, Move, PlayerState } from './types';
 
 /**
- * 对手下一次掷骰时，撞掉「我的这架外圈飞机」的概率（0~1）。
- * 考虑：对手某架在途飞机（含停在门口门垫上的）直接走到该格、或走到某跳跃格后 +4 刚好到该格。
- * 门垫（位置 0）与归位跑道上的飞机绝对安全，返回 0。
+ * 估计走完后每架飞机在下一圈存活的概率。按对手、点数各算一次，
+ * 直接采用引擎的撞机结果，包含叠子、入口拦截和航道交汇格。
+ * 各对手独立评估，不模拟中途棋盘变化，也不消耗真实对局的随机数。
  */
-function captureProbability(planes: SimPlane[], me: { color: ColorKey; pos: number }): number {
-  if (!isRingPos(me.pos)) return 0; // 门垫 / 归位跑道不会被撞
-  const myCell = cellOfPos(me.color, me.pos);
-  let prob = 0;
-  const colors = new Set(planes.map((p) => p.color));
-  for (const oppColor of colors) {
-    if (oppColor === me.color) continue;
-    const oppPlanes = planes.filter((p) => p.color === oppColor);
-    const target = posOfCell(oppColor, myCell); // 我在对手路线上的外圈位置
-    if (target > RING_LAST_POS) continue; // 该格不在对手的路线上，对手永远走不到
-    for (const op of oppPlanes) {
-      if (op.status !== 'track' || op.pos >= LANE_START_POS) continue;
-      for (let d = 1; d <= 6; d++) {
-        const landing = op.pos + d;
-        if (!isRingPos(landing)) continue;
-        if (landing === target) {
-          prob += 1 / 6;
-        } else if (landing === target - 4 && isJumpPos(oppColor, landing)) {
-          prob += 1 / 6; // 落在同色格/飞跃格后跳 4 格正好撞到
+function threatCost(state: GameState, move: Move): number {
+  const noSpawn = () => 0.99;
+  const after = applyMove(state, move, noSpawn).state;
+  const me = after.players[state.turn];
+  const survival = me.planes.map(() => 1);
+  for (let offset = 1; offset < after.players.length; offset++) {
+    const turn = (state.turn + offset) % after.players.length;
+    const turnSerial = state.turnSerial + offset;
+    const risk = me.planes.map(() => 0);
+    for (let dice = 1; dice <= 6; dice++) {
+      const replies = computeLegalMoves({ ...after, turn, turnSerial, dice }, noSpawn);
+      const threatened = new Set<number>();
+      for (const reply of replies) {
+        for (const hit of reply.captured) {
+          if (hit.color === me.color) threatened.add(hit.planeId);
         }
       }
+      for (const id of threatened) risk[id]++;
     }
+    for (const p of me.planes) survival[p.id] *= 1 - risk[p.id] / 6;
   }
-  return Math.min(prob, 1);
+  return me.planes.reduce((cost, p) => {
+    if (p.status !== 'track') return cost;
+    const laneBonus = p.pos >= LANE_START_POS ? 6 : 0;
+    return cost + (1 - survival[p.id]) * (38 + 1.5 * p.pos) - laneBonus;
+  }, 0);
 }
 
 function pickBest(moves: Move[], score: (m: Move) => number): Move {
@@ -152,20 +104,7 @@ function scoreHard(state: GameState, player: PlayerState, m: Move): number {
   if (m.finished) s += 165 + 22 * finishedCount(player);
   s += weatherPenalty(m) * 1.2;
 
-  // —— 走完之后的局面风险评估 ——
-  const planes = simulate(state, m);
-  let threatCost = 0;
-  for (const p of planes) {
-    if (p.color !== player.color || p.status !== 'track') continue;
-    if (!isRingPos(p.pos)) {
-      if (p.pos >= LANE_START_POS) s += 6; // 已在归位跑道：安全且接近终点
-      continue; // 停在门口三角门垫上同样绝对安全
-    }
-    const prob = captureProbability(planes, { color: player.color, pos: p.pos });
-    threatCost += prob * (38 + 1.5 * p.pos);
-  }
-  s -= threatCost;
-  return s;
+  return s - threatCost(state, m);
 }
 
 /** 为当前玩家（state.phase 必须为 'await-move'）选择一步走法 */

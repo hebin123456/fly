@@ -96,7 +96,9 @@
   .tt-cell.o { color: #2563eb; }
   .tt-cell.win { background: #ecfdf3; box-shadow: 0 0 0 2px #34d399 inset; }
   .tt-cell.last { box-shadow: 0 0 0 2px #a5b4fc inset; }
-  .tt-cell.pop { animation: tttPop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+  @media (prefers-reduced-motion: no-preference) {
+    .tt-cell.pop { animation: tttPop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+  }
   @keyframes tttPop {
     0% { transform: scale(0.4); opacity: 0.3; }
     100% { transform: scale(1); opacity: 1; }
@@ -219,7 +221,7 @@ function checkWinner(board) {
 }
 
 function applyMove(i, mark) {
-  if (!st || st.winner || i < 0 || i > 8 || st.board[i]) return false;
+  if (!st || st.winner || mark !== st.turn || !Number.isInteger(i) || i < 0 || i > 8 || st.board[i]) return false;
   st.board[i] = mark;
   st.lastMove = i;
   const res = checkWinner(st.board);
@@ -419,6 +421,11 @@ function maybeAi() {
 // ---------------------------------------------------------------- 大厅回调
 function onLobbyRoom(room, events) {
   const wasStarted = !!roomRef?.started;
+  if (resignArmed && roomRef?.startedAt !== room.startedAt) {
+    clearTimeout(resignTimer);
+    resignArmed = false;
+    btnResign.textContent = '认输';
+  }
   roomRef = room;
   isHost = room.isHost;
   mySeat = room.mySeat;
@@ -480,38 +487,38 @@ function onLeave() {
 // ---------------------------------------------------------------- 渲染
 function render() {
   const cur = st;
+  btnAgain.classList.toggle('hidden', !isHost);
   if (btnResign) btnResign.classList.toggle('hidden', !cur || !!cur.winner || !mySeat);
   const myTurn = !!cur && !cur.winner && !!mySeat && cur.turn === mySeat;
   for (let i = 0; i < 9; i++) {
     const el = cellEls[i];
     const v = cur ? cur.board[i] : null;
     const next = v || '';
-    if (el.dataset.mark !== next) {
+    const changed = el.dataset.mark !== next;
+    if (changed) {
       el.dataset.mark = next;
       el.textContent = next;
-      el.classList.remove('pop');
-      if (next) {
-        void el.offsetWidth;
-        el.classList.add('pop');
-      }
+      el.setAttribute('aria-label', `第 ${Math.floor(i / 3) + 1} 行第 ${(i % 3) + 1} 列，${next || '空'}`);
     }
     el.className =
       'tt-cell' +
       (v ? ' ' + v.toLowerCase() : '') +
       (cur && cur.winLine && cur.winLine.includes(i) ? ' win' : '') +
-      (cur && cur.lastMove === i ? ' last' : '');
+      (cur && cur.lastMove === i && !cur.winLine ? ' last' : '') +
+      (next && (changed || el.classList.contains('pop')) ? ' pop' : '');
     el.disabled = !cur || !!v || !!cur.winner || !myTurn;
   }
-  const myName = mySeat ? SEAT_NAME[mySeat] : '观战';
-  badgeEl.textContent = `第 ${roomRef?.table ?? '-'} 桌 · 你执 ${myName}`;
+  const myName = mySeat ? '你执 ' + SEAT_NAME[mySeat] : '观战';
+  badgeEl.textContent = `第 ${roomRef?.table ?? '-'} 桌 · ${myName}`;
   if (seatLineEl) {
-    seatLineEl.innerHTML = ['X', 'O']
-      .map((k) => {
+    seatLineEl.replaceChildren(...['X', 'O'].map((k) => {
         const s = roomRef?.seats?.[k];
         const who = !s ? '空' : s.kind === 'ai' ? `电脑·${DIFF_NAME[s.difficulty || 'medium']}` : `${s.mine ? '你' : (s.name || '玩家')}${s.isHost ? ' 👑' : ''}`;
-        return `<span class="tt-tag ${k.toLowerCase()}">${SEAT_NAME[k]}：${who}</span>`;
-      })
-      .join('');
+        const tag = document.createElement('span');
+        tag.className = `tt-tag ${k.toLowerCase()}`;
+        tag.textContent = `${SEAT_NAME[k]}：${who}`;
+        return tag;
+      }));
   }
   statusEl.className = 'status-text';
   subEl.textContent = '';
@@ -530,7 +537,7 @@ function render() {
     if (mySeat) {
       statusEl.textContent = myWin ? '你赢了！' : `${SEAT_NAME[cur.winner]} 获胜`;
       statusEl.classList.add(myWin ? 'win' : 'lose');
-      subEl.textContent = isHost ? '点「再来一局」继续，或让同桌的人重新开局。' : '等待房主再来一局…';
+      subEl.textContent = isHost ? '点「再来一局」继续，或离开桌子。' : '等待房主再来一局…';
     } else {
       statusEl.textContent = `${SEAT_NAME[cur.winner]} 获胜！`;
       statusEl.classList.add('win');
@@ -581,9 +588,8 @@ function onCellClick(i) {
   moveMsg = '已落子，等待房主确认…';
   render();
   void lobby.action('intent', { intent: { type: 'move', i } }).then((room) => {
-    if (!room) {
+    if (!room && st === cur) {
       moveMsg = '落子没有成功，请重试';
-      st = cur;
       render();
     }
   });
@@ -619,11 +625,11 @@ btnResign?.addEventListener('click', () => {
     }
     return;
   }
-  msg = '等待房主确认…';
+  moveMsg = '等待房主确认…';
   render();
   void lobby.action('intent', { intent: { type: 'resign' } }).then((room) => {
     if (!room) {
-      msg = '认输没有成功，请重试';
+      moveMsg = '认输没有成功，请重试';
       render();
     }
   });

@@ -12,7 +12,7 @@
  *   dist/shared/           各游戏共用的桌子大厅：tables.js（table-lobby.ts 打包）+ tables.css
  *   dist/server/core.mjs   规则引擎 Node 版打包（房间模式用）
  */
-import { cp, rm, mkdir, stat, copyFile } from 'node:fs/promises';
+import { cp, rm, mkdir, stat, copyFile, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -23,7 +23,8 @@ const site = path.join(root, 'site');
 const dist = path.join(root, 'dist');
 
 // 导航页与各静态游戏来自 site/；五子棋 / 黑白棋已改由 vite.games.config.ts 打包到 dist/gomoku、dist/reversi
-const PAGES = ['index.html', 'army', 'checkers', 'jungle', 'siguo', 'sanguo', 'tictactoe'];
+const STATIC_GAMES = ['army', 'checkers', 'jungle', 'siguo', 'sanguo', 'tictactoe'];
+const PAGES = ['index.html', ...STATIC_GAMES, 'favicon.svg', 'favicon.ico', 'apple-touch-icon.png'];
 // 旧版本飞行棋直接放在 dist 根目录，换到 /fly/ 后遗留的 board.svg 要清掉
 const LEGACY = ['board.svg', 'shared'];
 
@@ -37,13 +38,22 @@ for (const name of PAGES) {
   const from = path.join(site, name);
   const info = await stat(from).catch(() => null);
   if (!info) {
-    console.warn(`[build-site] 缺少 ${path.relative(root, from)}，跳过`);
-    continue;
+    throw new Error(`[build-site] 缺少 ${path.relative(root, from)}`);
   }
   await cp(from, path.join(dist, name), { recursive: true });
 }
 
-// 通用桌子大厅：源码在 src/ui/table-lobby.ts (+ .css)，打成静态模块给 5 个纯静态游戏页面用
+// Vite 入口与静态游戏共享同一组站点图标。重复组装 dist 时避免重复插入。
+const icons = `<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />`;
+for (const dir of ['', 'fly', 'gomoku', 'reversi', ...STATIC_GAMES]) {
+  const file = path.join(dist, dir, 'index.html');
+  const html = await readFile(file, 'utf8');
+  if (!html.includes(icons)) await writeFile(file, html.replace('</head>', icons + '\n</head>'));
+}
+
+// 通用桌子大厅：源码在 src/ui/table-lobby.ts (+ .css)，打成静态模块给 6 个纯静态游戏页面用
 await build({
   entryPoints: [path.join(root, 'src/ui/table-lobby.ts')],
   bundle: true,
@@ -65,4 +75,4 @@ await build({
   logLevel: 'warning',
 });
 
-console.log('[build-site] dist/{index.html, fly, gomoku, reversi, army, checkers, jungle, siguo, tictactoe, shared, server/core.mjs} 就绪');
+console.log('[build-site] dist/{index.html, fly, gomoku, reversi, army, checkers, jungle, siguo, sanguo, tictactoe, shared, server/core.mjs} 就绪');

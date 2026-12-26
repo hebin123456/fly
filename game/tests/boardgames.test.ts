@@ -175,6 +175,46 @@ test('五子棋 AI：三档都能给出合法落点，且会堵对手的活四/�
   }
 });
 
+test('同一条线上两个不同的冲四是禁手，单一活四的两个胜点只计一次', () => {
+  const st = gomokuWith([[7, 3, 1], [7, 5, 1], [7, 6, 1], [7, 9, 1]]);
+  // 3 · 5 6 [7] · 9 里，补 4 可成 3~7，补 8 可成 5~9。
+  assert.equal(gomokuForbiddenAt(st.board, 7, 7), 'double-four');
+  assert.equal(gomokuForbiddenAt(gomokuWith([[7, 4, 1], [7, 5, 1], [7, 6, 1]]).board, 7, 7), null);
+});
+
+test('四三三仍是三三禁手，只有恰好成五才优先获胜', () => {
+  const st = gomokuWith([
+    [7, 5, 1], [7, 6, 1], [5, 7, 1], [6, 7, 1], [4, 4, 1], [5, 5, 1], [6, 6, 1],
+  ]);
+  assert.equal(gomokuForbiddenAt(st.board, 7, 7), 'double-three');
+  st.board[3][3] = 1;
+  assert.equal(gomokuPlace(st, 7, 7).winner, 'black');
+});
+
+test('假活三：唯一延伸点形成四四，或者活四的一端只能长连', () => {
+  const st = gomokuWith([
+    [7, 4, 1], [7, 5, 1], [5, 7, 1], [6, 7, 1],
+    [4, 6, 1], [5, 6, 1], [6, 6, 1],
+  ]);
+  const copy = structuredClone(st.board);
+  assert.equal(gomokuForbiddenAt(st.board, 7, 7), null);
+  assert.deepEqual(st.board, copy);
+  st.board[4][6] = 0;
+  assert.equal(gomokuForbiddenAt(st.board, 7, 7), 'double-three');
+  st.board[7][2] = 1;
+  assert.equal(gomokuForbiddenAt(st.board, 7, 7), null);
+});
+
+test('白棋电脑应堵实际成五点，不能被黑棋长连禁手误导', () => {
+  const st = gomokuWith([
+    [2, 1, 1], [2, 2, 1], [2, 3, 1], [2, 5, 1], [2, 6, 1],
+    [9, 1, 2], [9, 2, 1], [9, 3, 1], [9, 4, 1], [9, 5, 1],
+  ], 'white');
+  for (const level of ['easy', 'medium', 'hard'] as const) {
+    assert.deepEqual(chooseGomokuAiMove(st, level), [9, 6]);
+  }
+});
+
 console.log('reversi');
 
 test('黑白棋开局：中央 2 黑 2 白、黑先、4 个合法落点', () => {
@@ -232,6 +272,23 @@ test('黑白棋 AI：三档都能给出合法落点', () => {
         st = reversiPlace(st, mv[0], mv[1]);
       }
     }
+  }
+});
+
+test('高级电脑残局不将剪枝上界误当并列胜着', () => {
+  // 四个合法落点。穷举至终局，(3,0)、(3,7) 净胜 4 子，(4,0)、(7,5) 净负 2 子。
+  const st = createReversi();
+  st.board = [
+    '11112222', '11121212', '11222111', '02211110',
+    '02221122', '22121122', '12111222', '22111021',
+  ].map(row => Array.from(row, Number));
+  const random = Math.random;
+  try {
+    Math.random = () => 0.9999;
+    const [r, c] = chooseReversiAiMove(st, 'hard')!;
+    assert.ok(r === 3 && (c === 0 || c === 7));
+  } finally {
+    Math.random = random;
   }
 });
 

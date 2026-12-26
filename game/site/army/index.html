@@ -595,16 +595,16 @@ function shuffled(arr) {
 
 let pieceSeq = 0;
 /** 随机不透明棋子标识：仅用于跟踪“敌方未知棋子”的身份（移动/标记跟随），不包含兵种顺序信息 */
-function makeUid(color) {
+function makeUid() {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  let s = color === 'red' ? 'r' : 'b';
+  let s = '';
   for (let k = 0; k < 9; k++) s += chars[Math.floor(Math.random() * chars.length)];
   return s;
 }
 function makeBank(color) {
   const out = [];
   for (const [kind, n] of BANK) {
-    for (let k = 0; k < n; k++) out.push({ id: ++pieceSeq, uid: makeUid(color), color, kind, rank: RANK_VAL[kind] || 0, revealed: false, faceUp: false });
+    for (let k = 0; k < n; k++) out.push({ id: ++pieceSeq, uid: makeUid(), color, kind, rank: RANK_VAL[kind] || 0, revealed: false, faceUp: false });
   }
   return out;
 }
@@ -869,7 +869,8 @@ function performFlip(state, seat, i) {
   }
   state.lastMove = { from: i, to: i, flip: true };
   state.moveCount += 1;
-  state.turn = state.turn === 'red' ? 'black' : 'red';
+  // 首翻定色可能交换双方阵营，换手必须按座位计算。
+  state.turn = state.seatColor[otherSeat(seat)];
   if (!hasAnyAction(state, state.turn)) {
     state.over = true;
     state.winnerSeat = seatOfColor(state, state.turn === 'red' ? 'black' : 'red');
@@ -883,7 +884,7 @@ function unknownEnemyPool(state, color) {
   const pool = [];
   const counts = new Map(BANK);
   for (const { p } of allPiecesOf(state, color)) {
-    if (p.revealed) counts.set(p.kind, Math.max(0, (counts.get(p.kind) || 0) - 1));
+    if (p.revealed || p.flagShown) counts.set(p.kind, Math.max(0, (counts.get(p.kind) || 0) - 1));
   }
   for (const [kind, n] of counts) for (let k = 0; k < n; k++) pool.push(kind);
   return pool;
@@ -892,9 +893,9 @@ function outcomeScore(att, defKind) {
   const a = att.kind;
   const av = PIECE_VALUE[a] || 3;
   const dv = PIECE_VALUE[defKind] || 3;
+  if (defKind === '军旗') return 50;
   if (a === '炸弹' || defKind === '炸弹') return dv - av;
   if (defKind === '地雷') return a === '工兵' ? dv : -av;
-  if (defKind === '军旗') return 50;
   const ar = att.rank || 0;
   const dr = RANK_VAL[defKind] || 0;
   if (ar > dr) return dv;
@@ -916,25 +917,45 @@ function enumerateActions(state, color) {
   }
   return acts;
 }
-function scoreAction(state, color, act, difficulty) {
+// 暗棋向对方可能藏旗的大本营推进，翻翻棋只追踪已经翻开的军旗。
+function distancesToFlag(state, enemy) {
+  const goals = [];
+  state.cells.forEach((p, i) => {
+    if (!p || p.color !== enemy) return;
+    if (p.kind === '军旗' || (p.hidden && !state.flagRevealed[enemy] && isHQ(i) && inOwnHalf(enemy, i))) goals.push(i);
+  });
+  const dist = new Map(goals.map((i) => [i, 0]));
+  for (const i of goals) {
+    for (const next of roadNeighbors(i)) {
+      if (dist.has(next)) continue;
+      dist.set(next, dist.get(i) + 1);
+      goals.push(next);
+    }
+  }
+  return dist;
+}
+
+function scoreAction(state, color, act, difficulty, dist) {
   const enemy = color === 'red' ? 'black' : 'red';
   if (act.kind === 'flip') return 4 + Math.random() * 6;
   const p = state.cells[act.from];
   const t = state.cells[act.to];
   let s = 0;
-  const [fr] = rc(act.from);
-  const [tr] = rc(act.to);
   if (!t) {
-    const forward = color === 'red' ? fr - tr : tr - fr;
-    s += forward * 1.6;
-    if (isCamp(act.to)) s += 2.5;
+    s += ((dist.get(act.from) ?? 0) - (dist.get(act.to) ?? 0)) * 2.2;
+    if (isCamp(act.to)) s += 1.5;
     if (state.mode === 'dark' && isHQ(act.to)) s -= 8;
     s += Math.random() * 1.2;
-  } else if (state.mode === 'flip' || t.revealed) {
+  } else if (state.mode === 'flip' || t.revealed || t.flagShown) {
     s += outcomeScore(p, t.kind) * 3.2;
     if (t.kind === '军旗') s += 200;
   } else {
-    const pool = unknownEnemyPool(state, enemy);
+    const row = relRow(enemy, Math.floor(act.to / COLS));
+    const possibleFlag = row === 0 && isHQ(act.to) && !state.flagRevealed[enemy];
+    if (possibleFlag) s += 65;
+    else if (row <= 1 && p.kind === '工兵') s += 9;
+    const pool = unknownEnemyPool(state, enemy).filter((k) =>
+      k === '军旗' ? possibleFlag : k !== '地雷' || row <= 1);
     if (pool.length) {
       let sum = 0;
       for (const k of pool) sum += outcomeScore(p, k);
@@ -946,53 +967,62 @@ function scoreAction(state, color, act, difficulty) {
   }
   return s;
 }
-function aiChoose(state, color, difficulty) {
+function aiChoose(fullState, color, difficulty) {
+  // 所有难度（包括超时托管）均使用本座位的可见信息，不能按对手暗子的真实兵种选招。
+  const state = viewFor(fullState, seatOfColor(fullState, color));
   const acts = enumerateActions(state, color);
   if (!acts.length) return null;
+  const enemy = color === 'red' ? 'black' : 'red';
+  const dist = distancesToFlag(state, enemy);
   if (difficulty === 'easy') {
     if (Math.random() < 0.55) return acts[Math.floor(Math.random() * acts.length)];
-    const scored = acts.map((a) => ({ a, s: scoreAction(state, color, a, difficulty) })).sort((x, y) => y.s - x.s);
+    const scored = acts.map((a) => ({ a, s: scoreAction(state, color, a, difficulty, dist) })).sort((x, y) => y.s - x.s);
     const top = scored.slice(0, Math.min(3, scored.length));
     return top[Math.floor(Math.random() * top.length)].a;
   }
-  const dark = state.mode === 'dark';
-  const enemy = color === 'red' ? 'black' : 'red';
-  const flagIdx = dark ? state.cells.findIndex((p) => p && p.color === color && p.kind === '军旗') : -1;
+  const flagIdx = state.cells.findIndex((p) => p && p.color === color && p.kind === '军旗');
+  const enemies = allPiecesOf(state, enemy).map(({ i }) => i);
+  // 每枚敌子只展开一次走法，复用来判断军旗受威胁和各候选落点的风险。
+  const attacks = new Map(enemies.map((i) => [i, new Set(movesForPiece(state, i))]));
   // 正在直接威胁我方军旗的敌子（下一步就能吃军旗）
   const threats = new Set();
-  if (dark && flagIdx >= 0) {
-    for (const { i } of allPiecesOf(state, enemy)) {
-      if (i !== flagIdx && movesForPiece(state, i).includes(flagIdx)) threats.add(i);
+  if (flagIdx >= 0) {
+    for (const i of enemies) {
+      if (i !== flagIdx && attacks.get(i).has(flagIdx)) threats.add(i);
     }
   }
   const lastTo = state.lastMove && !state.lastMove.flip ? state.lastMove.to : -1;
   const lastEnemy = lastTo >= 0 && state.cells[lastTo] && state.cells[lastTo].color === enemy ? lastTo : -1;
-  const intelAll = difficulty === 'hard';
   let best = null;
   let bestScore = -Infinity;
   for (const a of acts) {
-    let s = scoreAction(state, color, a, difficulty) + (difficulty === 'medium' ? (Math.random() - 0.5) * 3 : Math.random() * 0.2);
-    if (dark && a.kind === 'move') {
+    let s = scoreAction(state, color, a, difficulty, dist) + (difficulty === 'medium' ? (Math.random() - 0.5) * 3 : Math.random() * 0.2);
+    if (a.kind === 'move') {
       const p = state.cells[a.from];
       const t = state.cells[a.to];
       if (p && t) {
-        const res = outcomeScore(p.kind, p.rank, t.kind);
+        const res = t.hidden ? 0 : outcomeScore(p, t.kind);
         // 军旗告急：吃掉/撞掉威胁子（含同归于尽）最高优先；打不过则重罚
         if (threats.has(a.to)) s += res >= 0 ? 175 : -95;
         // 回吃：对方上一手吃子后留在原地的敌子，能打赢/换掉就优先回吃
         if (a.to === lastEnemy) s += res >= 0 ? 30 + (PIECE_VALUE[t.kind] || 4) * 2.4 : -8;
-        if (t.kind === '军旗' && res >= 0) s += 400;
+        if (t.kind === '军旗') s += 400;
       }
       if (threats.size && !(t && threats.has(a.to))) s -= 165;
       // 1-ply 安全：不要把普通棋子白送进敌方下一步可吃的格子
       if (p && p.kind !== '军旗' && !t) {
         let danger = 0;
-        for (const { i } of allPiecesOf(state, enemy)) {
+        for (const i of enemies) {
           const e = state.cells[i];
           if (!e || e.kind === '军旗' || e.kind === '地雷') continue;
-          if (!(intelAll || e.revealed || e.kind === '工兵')) continue;
-          if (!movesForPiece(state, i).includes(a.to)) continue;
-          const res = outcomeScore(e.kind, e.rank, p.kind);
+          if (isCamp(a.to) || (e.hidden && difficulty !== 'hard')) continue;
+          if (!attacks.get(i).has(a.to)) continue;
+          if (e.hidden) {
+            // 未知棋子不一定能吃掉我方棋子，按风险折价而非必死处理。
+            danger = Math.max(danger, (PIECE_VALUE[p.kind] || 3) * 0.2);
+            continue;
+          }
+          const res = outcomeScore(e, p.kind);
           if (res > 0) danger = Math.max(danger, (PIECE_VALUE[p.kind] || 3) + (res > 6 ? 6 : 0));
         }
         s -= danger * (difficulty === 'hard' ? 2.4 : 1.5);
@@ -1334,10 +1364,10 @@ function viewFor(state, seat) {
     const uid = p.uid || null;
     if (state.phase === 'deploy') {
       if (seat != null && p.color === myColor) return { uid, color: p.color, kind: p.kind, rank: p.rank, revealed: false, faceUp: false };
-      return { uid, color: null, kind: null, rank: 0, revealed: false, faceUp: false, hidden: true };
+      return { uid: null, color: null, kind: null, rank: 0, revealed: false, faceUp: false, hidden: true };
     }
     if (state.mode === 'flip') {
-      if (!p.faceUp) return { uid, color: null, kind: null, rank: 0, revealed: false, faceUp: false, hidden: true };
+      if (!p.faceUp) return { uid: null, color: null, kind: null, rank: 0, revealed: false, faceUp: false, hidden: true };
       return { uid, color: p.color, kind: p.kind, rank: p.rank, revealed: true, faceUp: true };
     }
     const flagShown = !!(flagRevealed[p.color] && p.kind === '军旗');
@@ -1374,8 +1404,9 @@ function armyFirstSeat(room) {
   const order = ['red', 'black'];
   const seats = room?.seats || {};
   const me = room?.mySeat || mySeat || 'red';
+  if (!order.some((s) => seats[s]?.kind === 'ai')) return order[0];
   if (room?.rules?.first === 'ai') {
-    for (const c of order) if (seats[c] && (seats[c].kind === 'ai' || seats[c].auto)) return c;
+    for (const c of order) if (seats[c]?.kind === 'ai') return c;
     return order[0];
   }
   if (seats[me] && seats[me].kind !== 'ai') return me;
@@ -1429,7 +1460,7 @@ function publishState() {
   const seats = roomRef ? Object.keys(roomRef.seats) : ['red', 'black'];
   const views = { _spec: viewFor(full, null) };
   for (const seat of seats) views[seat] = viewFor(full, seat);
-  void lobby.action('publish', { views });
+  void lobby.action('publish', { views, hostState: full });
 }
 
 /** 房主执行某个座位的操作（本地操作或收到的 intent）；返回 true/false 或 { error } */
@@ -1585,7 +1616,7 @@ function hostTimeoutMove(seat) {
   maybeAi();
 }
 function autoDeploySeat(seat) {
-  if (!isHost || !full || full.phase !== 'deploy' || full.ready[seat]) return;
+  if (!isHost || !full || full.over || full.phase !== 'deploy' || full.ready[seat]) return;
   hostApply(seat, { type: 'auto' });
   const res = hostApply(seat, { type: 'ready' });
   if (res && res.error) return;
@@ -1597,7 +1628,7 @@ function autoDeploySeat(seat) {
 /** 布阵阶段：每个未确认的玩家限时 1 分钟，超时自动布阵并确认；掉线 auto 座位立即代布阵 */
 function scheduleDeployTimers() {
   if (!isHost || !full || full.phase !== 'deploy' || full.over) {
-    if (!full || full.phase !== 'deploy') clearDeployTimers();
+    clearDeployTimers();
     return;
   }
   const lim = turnLimitMs();
@@ -1617,7 +1648,7 @@ function scheduleDeployTimers() {
         const myEpoch = epoch;
         setTimeout(() => {
           autoDeployPending.delete(seat);
-          if (myEpoch !== epoch) return;
+          if (myEpoch !== epoch || !roomRef?.seats?.[seat]?.auto) return;
           autoDeploySeat(seat);
         }, 0);
       }
@@ -1691,11 +1722,9 @@ function onLobbyRoom(room, events) {
       closeMarkPop();
       myStartedAt = room.startedAt;
       loadMarksForRoom();
-      // 房主刷新后尽量从最近广播的视图恢复（隐藏信息无法完整恢复，但公开局面可继续）
-      full = newFullGame(room);
-      if (room.state && room.state.phase === 'play' && !room.state.flipStarted && full.mode === 'flip' && room.state.mode === 'flip') {
-        // 翻翻棋/暗棋中途刷新：保守做法是重新发布新房主状态（上面已新建）
-      }
+      resetRecordState();
+      full = room.hostState ?? newFullGame(room);
+      if (room.hostState) pieceSeq = Math.max(0, ...full.cells.map((p) => p?.id || 0));
       selected = null;
       deploySel = null;
       legalTargets = new Map();
@@ -1715,6 +1744,7 @@ function onLobbyRoom(room, events) {
       myStartedAt = room.startedAt;
       closeMarkPop();
       loadMarksForRoom();
+      resetRecordState();
     }
     msg = '';
     view = room.state || null;
@@ -1774,6 +1804,8 @@ function saveRecord() {
 function packCells(src) {
   return src.cells.map((p) => (p ? { c: p.color || null, k: p.kind || null, r: p.rank || 0, f: !!p.faceUp, h: !!p.hidden } : null));
 }
+// 对局中只保存当前玩家可见的复盘；房主的完整帧暂存于内存，终局后才可查看。
+const completeFrames = new WeakMap();
 function recordFrameIfNeeded(v) {
   if (!v || v.phase !== 'play') return;
   // 房主用完整状态录制（复盘可看到双方所有棋子）；非房主只能按自己的可见视角录制（未亮明暗子保持背面）
@@ -1790,8 +1822,9 @@ function recordFrameIfNeeded(v) {
     lastMove: src.lastMove ? { from: src.lastMove.from, to: src.lastMove.to, flip: !!src.lastMove.flip } : null,
     log0: (src.log && src.log[0]) || '',
     flagRevealed: src.flagRevealed ? { ...src.flagRevealed } : null,
-    cells: packCells(src),
+    cells: packCells(v),
   };
+  if (canFull) completeFrames.set(frame, packCells(full));
   const frames = rec.frames;
   if (frames.length) {
     const last = frames[frames.length - 1];
@@ -1810,7 +1843,14 @@ function recordFrameIfNeeded(v) {
   } else {
     frames.push(frame);
   }
-  rec.partial = !canFull;
+  rec.partial = true;
+  if (canFull && frame.over) {
+    for (const f of rec.frames) {
+      if (completeFrames.has(f)) f.cells = completeFrames.get(f);
+    }
+    // 刷新前的历史只有本座位视角，继续使用这些帧而非丢弃。
+    rec.partial = rec.frames.some((f) => f.cells.some((p) => p?.h));
+  }
   rec.mode = v.mode || rec.mode;
   rec.finished = !!frame.over;
   saveRecord();
@@ -1884,11 +1924,12 @@ function showReplayFrame(k) {
   replaySlider.value = String(i);
   const result = frame.over ? ` · ${frame.winnerSeat ? (SEAT_NAME[frame.winnerSeat] || frame.winnerSeat) + ' 获胜' : '对局结束'}` : '';
   replayInfo.innerHTML =
-    `<b>${i + 1} / ${len} 帧</b> · ${frame.log0 || '—'}${result}` +
-    (rec.partial ? '<br />非房主视角录制：未亮明的暗子保持背面。' : '');
+    `<b>${i + 1} / ${len} 帧</b> · ${escapeText(frame.log0 || '—')}${escapeText(result)}` +
+    (rec.partial ? '<br />部分或全部回合按本机视角录制，未亮明的暗子保持背面。' : '');
 }
 
 function openReplay() {
+  if (!view?.over) return;
   const rec = ensureRecord(view) || record;
   if (!rec || !rec.frames || rec.frames.length < 2) return;
   closeMarkPop();
@@ -1953,8 +1994,14 @@ function isMyTurn() {
 
 function render() {
   const v = view;
+  if (!isMyTurn() || v?.phase !== 'play') {
+    selected = null;
+    legalTargets.clear();
+  }
+  if (v?.phase !== 'deploy' || v.ready[v.mySeat]) deploySel = null;
   autoMarkObserve(v);
   if (v) recordFrameIfNeeded(v);
+  btnAgain.classList.toggle('hidden', !isHost || !v?.over);
   if (btnResign) btnResign.classList.toggle('hidden', !v || !v.mySeat || !!v.over);
   if (cellEls.length !== ROWS * COLS) buildBoardDom();
   const myColor = v ? v.myColor : null;
@@ -2013,6 +2060,10 @@ function render() {
   renderSide();
 }
 
+function escapeText(text) {
+  return String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
 function renderSide() {
   const v = view;
   const canReplay = !!(v && v.over && record && record.frames && record.frames.length >= 2);
@@ -2057,13 +2108,13 @@ function renderSide() {
   }
 
   // 布阵阶段
-  if (v.phase === 'deploy') {
+  if (v.phase === 'deploy' && !v.over) {
     const readyMe = !!v.ready[v.mySeat];
     const bothAiText = ['red', 'black']
       .map((s) => {
         const seat = roomRef?.seats?.[s];
         const who = seat?.kind === 'ai' ? '电脑' : seat?.mine ? '你' : (seat?.name || '玩家');
-        return `<span class="ready-tag${v.ready[s] ? ' ok' : ''}">${SEAT_NAME[s]} · ${who}：${v.ready[s] ? '已布阵' : '布阵中…'}</span>`;
+        return `<span class="ready-tag${v.ready[s] ? ' ok' : ''}">${SEAT_NAME[s]} · ${escapeText(who)}：${v.ready[s] ? '已布阵' : '布阵中…'}</span>`;
       })
       .join('');
     readyLineEl.innerHTML = bothAiText;
@@ -2081,7 +2132,7 @@ function renderSide() {
       statusEl.classList.add('my');
       subEl.textContent = '点击两枚己方棋子交换位置；军旗必须放在大本营，地雷只能放在最后两行，炸弹不能放在最前一行，行营空着。摆好后点「确认布阵」。';
     }
-    logEl.innerHTML = v.log.slice(0, 10).map((t) => `<li>${t}</li>`).join('');
+    logEl.innerHTML = v.log.slice(0, 10).map((t) => `<li>${escapeText(t)}</li>`).join('');
     capturedEl.innerHTML = '<span style="color:#8a9a8f">尚未开战</span>';
     return;
   }
@@ -2103,7 +2154,7 @@ function renderSide() {
     statusEl.textContent = v.mode === 'flip' && !v.flipStarted ? '翻翻棋 · 等待首翻' : `轮到${COLOR_NAME[v.turn]}走棋`;
     subEl.textContent = '你正在观战中：观战视角看不到暗子兵种，只能看到已亮明的棋子与公开战报。';
   } else if (isMyTurn()) {
-    statusEl.textContent = `轮到你走棋（${COLOR_NAME[v.myColor]}）`;
+    statusEl.textContent = v.mode === 'flip' && !v.flipStarted ? '请翻棋定色' : `轮到你走棋（${COLOR_NAME[v.myColor]}）`;
     statusEl.classList.add('my');
     subEl.textContent =
       v.mode === 'flip' && !v.flipStarted
@@ -2129,9 +2180,14 @@ function renderSide() {
         ? '超过 1 分钟未重连将由电脑代打。'
         : '对方走完会自动同步过来。';
   }
-  logEl.innerHTML = v.log.slice(0, 12).map((t) => `<li>${t}</li>`).join('');
+  logEl.innerHTML = v.log.slice(0, 12).map((t) => `<li>${escapeText(t)}</li>`).join('');
 
-  // 阵亡数量（按各自可见信息粗算：己方按真实，敌方按已亮明阵亡 + 未知）
+  // 未翻开的棋子没有公开颜色，不能当作阵亡。
+  if (v.mode === 'flip') {
+    const remaining = v.cells.filter(Boolean);
+    capturedEl.textContent = `未翻开 ${remaining.filter((p) => !p.faceUp).length} 子 · 共阵亡 ${50 - remaining.length} 子`;
+    return;
+  }
   const aliveRed = v.cells.filter((p) => p && p.color === 'red').length;
   const aliveBlack = v.cells.filter((p) => p && p.color === 'black').length;
   const deadRed = Math.max(0, 25 - aliveRed);
@@ -2164,7 +2220,6 @@ function sendIntent(intent, optimistic = true) {
     }
     if (res === true) {
       msg = '';
-      epoch += 1;
       clearTimeout(aiTimer);
       view = viewFor(full, mySeat);
       publishState();
@@ -2222,7 +2277,6 @@ function onCellClick(i) {
     if (isHost) {
       const res = hostApply(mySeat, { type: 'swap', a: from, b: to });
       if (res === true) {
-        epoch += 1;
         view = viewFor(full, mySeat);
         publishState();
         render();
@@ -2255,6 +2309,8 @@ function onCellClick(i) {
   if (v.mode === 'flip') {
     const p = v.cells[i];
     if (p && !p.faceUp) {
+      selected = null;
+      legalTargets.clear();
       sendIntent({ type: 'flip', i });
       return;
     }
@@ -2263,9 +2319,6 @@ function onCellClick(i) {
     if (legalTargets.has(i)) {
       const from = selected;
       legalTargets = new Map();
-      // 需要真实的完整坐标（客人视图同样可用）
-      const p = v.cells[i];
-      void p;
       msg = '';
       if (isHost) {
         selected = null;
@@ -2306,9 +2359,9 @@ function onCellClick(i) {
 
 btnAutoDeploy.addEventListener('click', () => {
   if (!view || view.phase !== 'deploy' || !view.mySeat || myReady()) return;
+  deploySel = null;
   if (isHost) {
     hostApply(mySeat, { type: 'auto' });
-    epoch += 1;
     view = viewFor(full, mySeat);
     publishState();
     msg = '';
@@ -2322,6 +2375,15 @@ btnAutoDeploy.addEventListener('click', () => {
 
 btnReady.addEventListener('click', () => {
   if (!view || view.phase !== 'deploy' || !view.mySeat || myReady()) return;
+  if (!isHost) {
+    const err = validateDeploy(view, view.myColor);
+    if (err) {
+      msg = err;
+      render();
+      return;
+    }
+  }
+  deploySel = null;
   if (isHost) {
     const res = hostApply(mySeat, { type: 'ready' });
     if (res && res.error) {
@@ -2372,7 +2434,7 @@ btnResign?.addEventListener('click', () => {
   sendIntent({ type: 'resign' });
 });
 btnAgain.addEventListener('click', () => {
-  if (!isHost) return;
+  if (!isHost || !view?.over) return;
   void lobby.action('again');
 });
 
@@ -2463,13 +2525,13 @@ const lobby = mountTableLobby({
     },
   ],
   rulesNote: '只有房主可以在开局前切换玩法/先手；修改后自动同步给同桌所有人。',
-  rulesHtml: `<b>军棋</b>：标准 5 列 12 行陆战棋盘，双方各 25 子。军旗必须放在大本营，地雷只能放在最后两行，炸弹不能放在最前一行；铁路可直线走任意格（工兵可拐弯），行营中的棋子不能被攻击。战斗结算后不会自动亮明或标记敌方兵种，战报只给相对大小；每局自动录制（仅保存在本浏览器会话），结束后可点「复盘」逐步回看。`,
+  rulesHtml: `<b>军棋</b>：标准 5 列 12 行陆战棋盘，双方各 25 子。军旗必须放在大本营，地雷只能放在最后两行，炸弹不能放在最前一行；铁路可直线走任意格（工兵可拐弯），行营中的棋子不能被攻击。战斗后不亮明敌方暗子，自动标记为本机推断，战报只给相对大小；每局自动录制（仅保存在本浏览器会话），结束后可点「复盘」逐步回看。`,
   onRoom: onLobbyRoom,
   onLeave,
 });
 
-// 调试 / 测试钩子
-window.__army = {
+// 完整棋局和调试操作只供本机自动化测试使用。
+if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) window.__army = {
   state: () => view,
   full: () => (isHost ? full : null),
   aiChoose: (color, difficulty) => {

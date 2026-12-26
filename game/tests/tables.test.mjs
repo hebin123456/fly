@@ -135,6 +135,16 @@ try {
   const games = ['fly', 'gomoku', 'reversi', 'army', 'siguo', 'sanguo', 'checkers', 'jungle', 'tictactoe'];
   check('healthz 列出全部 9 个游戏', games.every((g) => hz.games?.includes(g)), JSON.stringify(hz.games));
 
+  const icons = ['/favicon.svg', '/favicon.ico', '/apple-touch-icon.png'];
+  for (const icon of icons) {
+    const response = await fetch(BASE + icon);
+    check(`图标 ${icon} 可用`, response.ok && response.headers.get('content-type')?.startsWith('image/') && (await response.arrayBuffer()).byteLength > 0);
+  }
+  for (const page of ['/', ...games.map(g => '/' + g + '/')]) {
+    const html = await (await fetch(BASE + page)).text();
+    check(`${page} 包含全站图标`, icons.every(icon => html.includes(`href="${icon}"`)));
+  }
+
   // ---------------------------------------------------------------- 10 张固定桌子
   console.log('桌子列表');
   const caps = { fly: 4, gomoku: 2, reversi: 2, army: 2, siguo: 4, sanguo: 3, checkers: 2, jungle: 2, tictactoe: 2 };
@@ -236,6 +246,9 @@ try {
   r = await sit('gomoku', 2, { name: '观众', mode: 'watch', password: '2468' });
   const w2 = r.body.token;
   check('观众入座 mySeat 为空', r.status === 200 && r.body.room?.mySeat === null && r.body.room?.isHost === false);
+  await act('gomoku', 2, h2, 'set-password', { password: '12345678901234567890' });
+  r = await sit('gomoku', 2, { mode: 'watch', password: '12345678901234567890x' });
+  check('超长输入不能截断后匹配桌子密码', r.status === 403);
   r = await act('gomoku', 2, h2, 'set-password', { password: '' });
   check('房主可以清除密码', r.status === 200 && r.body.room?.hasPassword === false);
   r = await sit('gomoku', 2, { name: '迟到', password: '' });
@@ -354,15 +367,36 @@ try {
   r = await act('army', 1, ha, 'start');
   check('军棋翻翻棋规则传递到桌上', r.status === 200 && r.body.room?.rules?.mode === 'flip');
   r = await act('army', 1, ha, 'publish', {
+    hostState: { secret: '完整棋盘' }, publishSeq: 2,
     views: { _spec: { tag: 'spec' }, red: { tag: 'red' }, black: { tag: 'black' } },
   });
   check('房主发布分座位视图', r.status === 200);
+  check('房主发布响应不附加暗棋底牌', !r.body.room.hostState);
+  const watchStream = await openSse('army', 1, wa);
+  const hostStream = await openSse('army', 1, ha);
+  await act('army', 1, ga, 'intent', { intent: { type: 'swap', a: 11, b: 13 } });
+  check('房主收到布阵请求', !!(await hostStream.wait(m => m.events.some(e => e.intent?.type === 'swap'))));
+  await act('army', 1, ha, 'publish', { publishSeq: 1, views: { red: { tag: 'old' } } });
   const vh = await stateOf('army', 1, ha);
   const vg = await stateOf('army', 1, ga);
   const vw = await stateOf('army', 1, wa);
   check('红方只看到 red 视图', vh.room?.state?.tag === 'red');
   check('黑方只看到 black 视图', vg.room?.state?.tag === 'black');
   check('观战者看到 _spec 视图', vw.room?.state?.tag === 'spec');
+  check('乱序发布不覆盖新局面，完整布阵只有房主能恢复',
+    vh.room.hostState?.secret === '完整棋盘' && vh.room.publishSeq === 2 && !vg.room.hostState && !vw.room.hostState);
+  const pair = await api('POST', '/api/tables/army/1/control/pair', { token: ha });
+  const pad = await api('POST', '/api/tables/army/1/control/claim', { code: pair.body.code });
+  const padRoom = (await stateOf('army', 1, pad.body.token)).room;
+  check('房主手机手柄仅持有座位视图', padRoom.isController && padRoom.state.tag === 'red' && !padRoom.hostState);
+  await act('army', 1, ha, 'again');
+  const nextGame = await watchStream.wait(m => m.events.some(e => e.type === 'again'));
+  check('观众未收到布阵交换位置和完整局面', nextGame && watchStream.msgs.every(m => !m.room.hostState && !m.events.some(e => e.type === 'intent')));
+  r = await act('army', 1, ha, 'publish', { startedAt: vh.room.startedAt, views: { red: { tag: 'late' } } });
+  const fresh = (await stateOf('army', 1, ha)).room;
+  check('再来一局清空快照并拒绝上一局迟到的发布', r.status === 409 && !fresh.state && !fresh.hostState);
+  watchStream.close();
+  hostStream.close();
 
   // ---------------------------------------------------------------- 离开：auth 移交房主 / relay 关桌
   console.log('离开桌子');
@@ -603,6 +637,14 @@ try {
   await act('gomoku', 10, hu2, 'move', { move: { r: 7, c: 8 } });
   await act('gomoku', 10, hu1, 'undo');
   r = await act('gomoku', 10, hu2, 'undo-respond', { accept: true });
+  const deadline = r.body.room?.turnDeadline;
+  check('悔棋重新启动回合计时', deadline > Date.now());
+  const observer = (await sit('gomoku', 10, {mode: 'watch'})).body.token;
+  await sleep(20);
+  await act('gomoku', 10, observer, 'leave');
+  check('观众离开不重置玩家的计时', (await stateOf('gomoku', 10, hu1)).room.turnDeadline === deadline);
+  const invalid = await act('gomoku', 10, hu1, 'move', { move: { r: null, c: 3 } });
+  check('无效坐标不会被转成第零行', invalid.status === 400);
   check('五子棋对方同意悔棋：撤回请求方上一手及应手，轮到请求方', r.status === 200 && !r.body.room?.pendingUndo && r.body.room?.state?.moves?.length === 0 && r.body.room?.state?.turn === 'black', JSON.stringify({ n: r.body.room?.state?.moves?.length, t: r.body.room?.state?.turn, p: r.body.room?.pendingUndo }));
   await act('gomoku', 10, hu1, 'move', { move: { r: 7, c: 7 } });
   r = await act('gomoku', 10, hu2, 'resign');

@@ -110,6 +110,8 @@ let flipRaf = 0;
 let flipKey = '';
 let flipCount = 0;
 let lastFlipMoveCount = -1;
+let pendingMove: TableRoom | null = null;
+const forbiddenCache = new WeakMap<number[][], [number, number][]>();
 let hoverCell: [number, number] | null = null;
 let resizeObs: ResizeObserver | null = null;
 
@@ -330,12 +332,16 @@ function maybeStartFlipAnim(room: TableRoom): void {
   if (kind !== 'reversi' || replayMode) return;
   const g = room.state as ReversiState | undefined;
   const moves = g?.moves ?? [];
-  if (!g || !moves.length) {
+  // 悔棋不能重播上一手，也要允许撤回后在原位再次翻转。
+  if (!g || !moves.length || moves.length < lastFlipMoveCount) {
+    if (flipRaf) cancelAnimationFrame(flipRaf);
+    flipRaf = 0;
+    flipAnim = null;
+    const previous = moves[moves.length - 1];
+    flipKey = previous ? `${room.startedAt}:${moves.length}:${previous.r},${previous.c}:${previous.color}` : '';
     lastFlipMoveCount = moves.length;
     return;
   }
-  // 悔棋会回退手数：重置去重键，让随后重新落子的翻转仍能播放
-  if (moves.length < lastFlipMoveCount) flipKey = '';
   lastFlipMoveCount = moves.length;
   const last = moves[moves.length - 1];
   const key = `${room.startedAt}:${moves.length}:${last.r},${last.c}:${last.color}`;
@@ -489,7 +495,12 @@ function drawGomoku(side: number, room: TableRoom, g: GomokuState): void {
   // 禁手点（黑方回合且开启禁手时）：红叉
   const myTurn = isMyTurn(room);
   if (!replayMode && g.renju && g.turn === 'black' && !g.finished) {
-    const marks = gomokuForbiddenPoints(g.board, true);
+    // 同一帧棋局中悬停预览会频繁重绘，不必反复计算全盘禁手。
+    let marks = forbiddenCache.get(g.board);
+    if (!marks) {
+      marks = gomokuForbiddenPoints(g.board, true);
+      forbiddenCache.set(g.board, marks);
+    }
     ctx.save();
     ctx.strokeStyle = 'rgba(220, 38, 38, 0.82)';
     ctx.lineWidth = Math.max(2, cell * 0.1);
@@ -741,8 +752,7 @@ canvas.addEventListener('mouseleave', () => {
 
 async function onBoardClick(ev: MouseEvent): Promise<void> {
   const room = currentRoom;
-  if (!room || !room.state || room.state.finished) return;
-  if (!room.mySeat || room.mySeat !== room.state.turn) return;
+  if (!room || !isMyTurn(room) || pendingMove) return;
   const cell = hitCell(ev);
   if (!cell) return;
   const [r, col] = cell;
@@ -765,12 +775,12 @@ async function onBoardClick(ev: MouseEvent): Promise<void> {
   }
   hoverCell = null;
   setMoveMsg('');
+  // 棋局由有序 SSE 帧更新，较晚到达的 HTTP 响应不能覆盖对方已落子的棋盘。
+  pendingMove = room;
   const res = await lobby.action('move', { move: { r, c: col } });
-  if (!res) setMoveMsg('落子失败，请重试');
-  else if (res.state) {
-    currentRoom = res;
-    updateGame(res);
-  }
+  if (pendingMove !== room) return;
+  pendingMove = null;
+  if (!res && currentRoom?.startedAt === room.startedAt) setMoveMsg('落子失败，请重试');
 }
 
 // ---------------------------------------------------------------- 对局视图
@@ -1030,6 +1040,8 @@ function updateGame(room: TableRoom): void {
 }
 
 function leaveGameView(): void {
+  closeReplay();
+  pendingMove = null;
   gameRootEl.innerHTML = '';
   lobbyRootEl.classList.remove('hidden');
   currentRoom = null;
@@ -1046,12 +1058,15 @@ function leaveGameView(): void {
 
 function enterGame(room: TableRoom): void {
   if (!room.state) return;
+  closeReplay();
+  pendingMove = null;
+  lastFlipMoveCount = -1;
   saveRecord(room);
   maybeStartFlipAnim(room);
   lobbyRootEl.classList.add('hidden');
   gameRootEl.innerHTML = `<div class="bg-game-shell"><section class="bg-room">${gameHtml(room)}</section></div>`;
   document.getElementById('btn-leave-game')?.addEventListener('click', () => {
-    if (room.state && !room.state.finished && room.state.winner == null && !confirm('对局还在进行，确定离开这张桌子吗？')) return;
+    if (currentRoom?.state && !currentRoom.state.finished && currentRoom.state.winner == null && !confirm('对局还在进行，确定离开这张桌子吗？')) return;
     void lobby.leave();
   });
   bindActions();
@@ -1065,6 +1080,9 @@ function onLobbyRoom(room: TableRoom): void {
   if (!room.started || !room.state) {
     if (showingGame) leaveGameView();
     return;
+  }
+  if (pendingMove && (pendingMove.startedAt !== room.startedAt || pendingMove.state.moves.length !== room.state.moves.length)) {
+    pendingMove = null;
   }
   const prevStartedAt = enteredStartedAt;
   currentRoom = room;
@@ -1105,15 +1123,7 @@ export function startBoardGame(): void {
     rulesNote: meta.rulesNote,
     rulesHtml: meta.rulesHtml,
     onRoom: onLobbyRoom,
-    onLeave: () => {
-      gameRootEl.innerHTML = '';
-      lobbyRootEl.classList.remove('hidden');
-      currentRoom = null;
-      moveMsg = '';
-      hoverCell = null;
-      resizeObs?.disconnect();
-      resizeObs = null;
-    },
+    onLeave: leaveGameView,
   });
   (window as unknown as { __bg?: unknown }).__bg = {
     kind: () => kind,

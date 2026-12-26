@@ -174,11 +174,15 @@ try {
   const em1 = firstEmpty((await stateOf('gomoku', 1, gb)).room.state);
   r = await act('gomoku', 1, gb, 'move', { move: em1 });
   check('白方在限时内正常落子', r.status === 200 && r.body.room.state.moves.length === 2 && r.body.room.state.turn === 'black', `${JSON.stringify(em1)} ${JSON.stringify(r.body).slice(0, 160)}`);
+  const undo = await act('gomoku', 1, gb, 'undo');
+  check('对手行动前可申请悔棋', undo.body.room?.pendingUndo?.seat === 'white');
   const auto2 = await waitUntil(async () => {
     const st = (await stateOf('gomoku', 1, ga)).room?.state;
     return st && st.moves.length >= 3 ? st : null;
   }, 5000);
   check('轮到黑方再次超时 → 电脑再自动走一步', !!auto2 && auto2.moves[2].color === 'black' && auto2.turn === 'white', JSON.stringify(auto2?.moves));
+
+  check('超时落子后过期悔棋请求自动取消', (await stateOf('gomoku', 1, gb)).room?.pendingUndo === null);
 
   // ---------------------------------------------------------------- 掉线 1 分钟电脑接管 + 回来交还控制权
   console.log('掉线接管与回来交还（五子棋）');

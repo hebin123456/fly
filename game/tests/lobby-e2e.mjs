@@ -1,6 +1,6 @@
 /**
  * 浏览器端到端测试（无头 Edge + CDP）：
- *   - 主页 8 个游戏卡片 + 活跃桌子列表
+ *   - 主页 9 个游戏卡片 + 活跃桌子列表
  *   - 每个游戏：10 张桌子 → 坐下成为房主 → 加电脑 / 改规则 → 开局进入各自对局画面
  *   - 双人联机：井字棋（relay：intent / publish / 再来一局）、五子棋（auth：服务端权威 / SSE / 再来一局）
  *   - 密码桌 UI：设置密码 → 邀请链接进入弹密码框 → 错误提示 → 正确入座
@@ -210,9 +210,14 @@ try {
     JSON.stringify(hub.cards),
   );
   check('主页有「正在进行的桌子」区域', hub.title?.includes('正在进行的桌子'), hub.title);
+  const visibleArt = await page.js(`[...document.querySelectorAll('.fly-plane,.jungle-animal,.army-chip')].filter(el => {
+    const box = el.getBoundingClientRect(), art = el.closest('svg').getBoundingClientRect();
+    return box.left >= art.left && box.right <= art.right && box.top >= art.top && box.bottom <= art.bottom;
+  }).length`);
+  check('首页飞机、军棋与斗兽棋插图动画保留原始位置', visibleArt === 5, visibleArt);
   await page.shot('hub.png');
 
-  // ================================================================ 8 个游戏：10 桌 → 坐下 → 加电脑 → 开局
+  // ================================================================ 9 个游戏：10 桌 → 坐下 → 加电脑 → 开局
   for (const [g, path] of Object.entries(GAME_PATHS)) {
     console.log(`${g} 大厅与开局`);
     page.logs.length = 0;
@@ -526,6 +531,12 @@ try {
       ready = await page.waitFor('四国开战', `window.__siguo.state()?.phase === 'play'`, 15000);
       check('四国军棋四方布阵完成开战', !!ready);
       await sleep(900);
+      const deployed = await page.js('JSON.stringify(window.__siguo.full().cells)');
+      await page.send('Page.reload');
+      await sleep(250);
+      const restored = await page.waitFor('四国军棋房主续局', `window.__siguo?.state()?.phase === 'play'`, 5000);
+      check('四国军棋房主刷新保留全部布阵和开战状态', !!restored && typeof deployed === 'string'
+        && deployed === await page.js('JSON.stringify(window.__siguo.full().cells)'));
       const info2 = await page.js(`(() => ({ paths: document.querySelectorAll('#sg-board .sg-rail-svg path').length, lines: document.querySelectorAll('#sg-board .sg-rail-svg line').length, status: document.getElementById('status-text').textContent }))()`);
       check('四国对局中弧形铁道保持渲染', info2.paths >= 8 && info2.lines > 100, JSON.stringify(info2));
       await page.shot('siguo-game.png');
@@ -1063,6 +1074,7 @@ try {
   const ck3Keys = await ckPage.js(`Object.keys(window.__checkers.lobby().room.seats).join(',')`);
   check('跳棋房主把人数改为 3 人：座位按顺时针变为 红/黄/绿', !!ck3Seats && ck3Keys === 'red,yellow,green', ck3Keys);
   for (let i = 0; i < 4; i++) {
+    if (i === 1) check('三人跳棋只有两席时不能开局', await ckPage.js(`document.querySelector('#tbl-start').disabled`) === true);
     if (!(await ckPage.js(`!!document.querySelector('[data-seat-addai]')`))) break;
     await ckPage.click('[data-seat-addai]');
     await sleep(200);
@@ -1426,9 +1438,28 @@ try {
   await pwB.click('#tbl-pass-form button[type="submit"]');
   const joined = await pwB.waitFor('输入正确密码入座', `window.__ttt.lobby().room?.table === 7 && window.__ttt.lobby().room?.mySeat === 'O'`, 6000);
   check('输入正确密码后坐到第 2 席', !!joined);
+  const pwViewer = await newTab();
+  await pwViewer.nav(ORIGIN + '/tictactoe/?table=7');
+  await pwViewer.waitFor('满桌观战密码框', `!!document.querySelector('#tbl-pass-form')`);
+  await pwViewer.js(`document.querySelector('#tbl-pass-input').value = '1357'`);
+  await pwViewer.click('#tbl-pass-form button[type="submit"]');
+  check('满桌邀请输入密码后自动观战', !!(await pwViewer.waitFor('密码桌观战',
+    `window.__ttt.lobby().room?.table === 7 && window.__ttt.lobby().room.mySeat === null`, 5000)));
+  await pwViewer.close();
   check('密码桌页面无脚本报错', pwA.logs.length === 0 && pwB.logs.length === 0, [...pwA.logs, ...pwB.logs].slice(0, 3).join(' | '));
   await pwA.close();
   await pwB.close();
+
+  const demo = await newTab();
+  await demo.nav(ORIGIN + '/fly/?auto=1&table=9&h=ai&ai=easy&stack=1');
+  const auto = await demo.waitFor('飞行棋四电脑自动开局', `(() => {
+    const room = window.__fxq?.lobby()?.room;
+    return room?.table === 9 && room.isHost && !room.mySeat && room.state?.rules.stack
+      && room.state.players.length === 4 && room.state.players.every(p => p.kind === 'ai')
+      && room.state.rollCount > 0;
+  })()`, 10000);
+  check('飞行棋自动开局支持指定桌号、四电脑观战与规则', !!auto, demo.logs);
+  await demo.close();
 
   // ================================================================ 窄屏布局
   console.log('窄屏（390×844）');

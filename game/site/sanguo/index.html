@@ -738,23 +738,6 @@ function railNeighbors(i) {
   return RAIL_ADJ.get(i) || [];
 }
 
-/** 到中央顶格的步数（公路 + 铁道邻接，用于 AI 控中原与向中央推进） */
-const DIST_SUMMIT = (() => {
-  const dist = new Map([[SUMMIT, 0]]);
-  const q = [SUMMIT];
-  while (q.length) {
-    const cur = q.shift();
-    const d = dist.get(cur);
-    for (const n of new Set([...roadNeighbors(cur), ...railNeighbors(cur)])) {
-      if (!dist.has(n)) {
-        dist.set(n, d + 1);
-        q.push(n);
-      }
-    }
-  }
-  return dist;
-})();
-
 // ---------------------------------------------------------------- 状态与视图
 let roomRef = null;
 let isHost = false;
@@ -997,10 +980,9 @@ function canAttack(state, seat, targetIdx) {
 function movesForPiece(state, from) {
   const p = state.cells[from];
   if (!p) return [];
-  if (p.kind === '地雷') return [];
+  if (p.kind === '地雷' || p.kind === '军旗') return [];
   // 大本营中的棋子不能移动（军旗固定在大本营，与军棋/四国军棋一致）
   if (HQS.has(from)) return [];
-  const isFlag = p.kind === '军旗';
   const out = new Set();
   const tryDest = (to) => {
     const t = state.cells[to];
@@ -1009,7 +991,7 @@ function movesForPiece(state, from) {
       return 'empty';
     }
     // 军旗固定在大本营不会移动；其余棋子可攻击敌方棋子
-    if (!isFlag && canAttack(state, p.seat, to)) out.add(to);
+    if (canAttack(state, p.seat, to)) out.add(to);
     return 'blocked';
   };
   for (const n of roadNeighbors(from)) tryDest(n);
@@ -1175,23 +1157,19 @@ function performMove(state, from, to) {
     eliminateSeat(state, flagCapturedSeat, '军旗被扛走');
     if (state.over) return true;
   }
-  let next = nextActiveSeat(state, p.seat);
-  if (!next) {
-    state.over = true;
-    const alive = SEATS.filter((s) => !state.out[s]);
-    state.winnerSeat = alive[0] || null;
-    state.winReason = 'last';
-    return true;
-  }
-  let guard = 0;
-  while (next && !hasAnyAction(state, next) && guard < SEATS.length) {
-    eliminateSeat(state, next, '无棋可走');
-    if (state.over) return true;
-    next = nextActiveSeat(state, next);
-    guard += 1;
-  }
-  state.turnSeat = next;
+  advanceTurn(state, p.seat);
   return true;
+}
+
+function advanceTurn(state, seat) {
+  while (!state.over) {
+    seat = nextActiveSeat(state, seat);
+    if (hasAnyAction(state, seat)) {
+      state.turnSeat = seat;
+      return;
+    }
+    eliminateSeat(state, seat, '无棋可走');
+  }
 }
 
 // ---------------------------------------------------------------- AI（房主在完整状态上计算）
@@ -1204,7 +1182,7 @@ function enemyUnknownPool(state, seat) {
   }
   for (const p of state.cells) {
     if (!p || p.seat === seat) continue;
-    if (p.revealed) counts.set(p.kind, Math.max(0, (counts.get(p.kind) || 0) - 1));
+    if (p.revealed || p.flagShown) counts.set(p.kind, Math.max(0, (counts.get(p.kind) || 0) - 1));
   }
   const pool = [];
   for (const [kind, n] of counts) for (let k = 0; k < n; k++) pool.push(kind);
@@ -1228,24 +1206,45 @@ function enumerateActions(state, seat) {
   }
   return acts;
 }
-function scoreAction(state, seat, act, difficulty) {
+// 从仍可能有敌旗的大本营反向量距；不把占领中央当作胜利条件。
+function distancesToFlags(state, seat) {
+  const goals = SEATS.filter((s) => !state.out[s] && s !== seat)
+    .flatMap(armHQCells)
+    .filter((i) => {
+      const p = state.cells[i];
+      return p && (p.kind === '军旗' || (p.hidden && !state.flagRevealed[p.seat]));
+    });
+  const dist = new Map(goals.map((i) => [i, 0]));
+  for (const i of goals) {
+    for (const next of [...roadNeighbors(i), ...railNeighbors(i)]) {
+      if (dist.has(next)) continue;
+      dist.set(next, dist.get(i) + 1);
+      goals.push(next);
+    }
+  }
+  return dist;
+}
+
+function scoreAction(state, seat, act, difficulty, dist) {
   const p = state.cells[act.from];
   const t = state.cells[act.to];
-  let s = 0;
-  const sFrom = DIST_SUMMIT.get(act.from) ?? 30;
-  const sTo = DIST_SUMMIT.get(act.to) ?? 30;
+  const from = dist.get(act.from) ?? 0;
+  const to = dist.get(act.to) ?? 0;
+  let s = (from - to) * 2.2;
   if (!t) {
-    // 向棋盘中央推进（抢占中央九宫与枢纽）
-    s += (sFrom - sTo) * 4.2;
-    if (CAMPS.has(act.to)) s += 3;
+    if (CAMPS.has(act.to)) s += 1.5;
     if (HQS.has(act.to)) s -= 10;
-    if (act.to === SUMMIT) s += 20;
     s += Math.random() * 1.2;
-  } else if (t.revealed) {
+  } else if (t.revealed || t.flagShown) {
     s += outcomeScore(p.kind, p.rank, t.kind) * 3.4;
     if (t.kind === '军旗') s += 200;
   } else {
-    const pool = enemyUnknownPool(state, seat);
+    const row = seatLocal(t.seat, ...rc(act.to))?.[0];
+    const possibleFlag = row === 0 && HQS.has(act.to) && !state.flagRevealed[t.seat];
+    if (possibleFlag) s += 65;
+    else if (row <= 1 && p.kind === '工兵') s += 9; // 敌方后两排才可能埋雷
+    const pool = enemyUnknownPool(state, seat).filter((k) =>
+      k === '军旗' ? possibleFlag : k !== '地雷' || row <= 1);
     if (pool.length) {
       let sum = 0;
       for (const k of pool) sum += outcomeScore(p.kind, p.rank, k);
@@ -1257,47 +1256,43 @@ function scoreAction(state, seat, act, difficulty) {
   }
   return s;
 }
-function aiChoose(state, seat, difficulty) {
+function aiChoose(fullState, seat, difficulty) {
+  // 所有难度（包括超时托管）均使用本座位的可见信息，不能按对手暗子的真实兵种选招。
+  const state = viewFor(fullState, seat);
   const acts = enumerateActions(state, seat);
   if (!acts.length) return null;
+  const dist = distancesToFlags(state, seat);
   if (difficulty === 'easy') {
     if (Math.random() < 0.55) return acts[Math.floor(Math.random() * acts.length)];
-    const scored = acts.map((a) => ({ a, s: scoreAction(state, seat, a, difficulty) })).sort((x, y) => y.s - x.s);
+    const scored = acts.map((a) => ({ a, s: scoreAction(state, seat, a, difficulty, dist) })).sort((x, y) => y.s - x.s);
     const top = scored.slice(0, Math.min(3, scored.length));
     return top[Math.floor(Math.random() * top.length)].a;
   }
   const enemies = [];
   for (const s of SEATS) if (s !== seat) for (const { i } of allPiecesOf(state, s)) enemies.push(i);
+  // 每枚敌子只展开一次走法，复用来判断军旗受威胁和各候选落点的风险。
+  const attacks = new Map(enemies.map((i) => [i, new Set(movesForPiece(state, i))]));
   const flagIdx = state.cells.findIndex((p) => p && p.seat === seat && p.kind === '军旗');
   const threats = new Set();
   if (flagIdx >= 0) {
     for (const i of enemies) {
-      if (movesForPiece(state, i).includes(flagIdx)) threats.add(i);
+      if (attacks.get(i).has(flagIdx)) threats.add(i);
     }
   }
   const lastTo = state.lastMove ? state.lastMove.to : -1;
   const lastEnemy = lastTo >= 0 && state.cells[lastTo] && state.cells[lastTo].seat !== seat ? lastTo : -1;
-  const intelAll = difficulty === 'hard';
-  const attackedByEnemy = (cell) => {
-    for (const i of enemies) {
-      const e = state.cells[i];
-      if (!e || e.kind === '军旗' || e.kind === '地雷') continue;
-      if (movesForPiece(state, i).includes(cell)) return true;
-    }
-    return false;
-  };
   let best = null;
   let bestS = -Infinity;
   for (const a of acts) {
-    let s = scoreAction(state, seat, a, difficulty) + (difficulty === 'medium' ? (Math.random() - 0.5) * 3 : Math.random() * 0.2);
+    let s = scoreAction(state, seat, a, difficulty, dist) + (difficulty === 'medium' ? (Math.random() - 0.5) * 3 : Math.random() * 0.2);
     const p = state.cells[a.from];
     const t = state.cells[a.to];
     if (p) {
       if (t) {
-        const res = outcomeScore(p.kind, p.rank, t.kind);
+        const res = t.hidden ? 0 : outcomeScore(p.kind, p.rank, t.kind);
         if (threats.has(a.to)) s += res >= 0 ? 180 : -95;
         if (a.to === lastEnemy) s += res >= 0 ? 28 + (PIECE_VALUE[t.kind] || 4) * 2.4 : -8;
-        if (t.kind === '军旗' && res >= 0) s += 400;
+        if (t.kind === '军旗') s += 400;
       }
       if (threats.size && !(t && threats.has(a.to))) s -= 170;
       if (!t) {
@@ -1305,8 +1300,13 @@ function aiChoose(state, seat, difficulty) {
         for (const i of enemies) {
           const e = state.cells[i];
           if (!e || e.kind === '军旗' || e.kind === '地雷') continue;
-          if (!(intelAll || e.revealed || e.kind === '工兵')) continue;
-          if (!movesForPiece(state, i).includes(a.to)) continue;
+          if (isCamp(a.to) || (e.hidden && difficulty !== 'hard')) continue;
+          if (!attacks.get(i).has(a.to)) continue;
+          if (e.hidden) {
+            // 未知棋子不一定能吃掉我方棋子，按风险折价而非必死处理。
+            danger = Math.max(danger, (PIECE_VALUE[p.kind] || 3) * 0.2);
+            continue;
+          }
           const res = outcomeScore(e.kind, e.rank, p.kind);
           if (res > 0) danger = Math.max(danger, (PIECE_VALUE[p.kind] || 3) + (res > 6 ? 6 : 0));
         }
@@ -1330,7 +1330,7 @@ function viewFor(state, seat) {
     const uid = p.uid || null;
     if (state.phase === 'deploy') {
       if (seat != null && p.seat === seat) return { uid, seat: p.seat, kind: p.kind, rank: p.rank, revealed: false };
-      return { uid, seat: p.seat, kind: null, rank: 0, revealed: false, hidden: true };
+      return { uid: null, seat: p.seat, kind: null, rank: 0, revealed: false, hidden: true };
     }
     const flagShown = !!(flagRevealed[p.seat] && p.kind === '军旗');
     if ((seat != null && p.seat === seat) || p.revealed || flagShown) {
@@ -1381,11 +1381,7 @@ function newFullGame(room) {
     lastMove: null,
     log: ['布阵阶段（丫字形 120° 三向对称棋盘 · 魏下/蜀左上/吴右上）：魏、蜀、吴三方各自在本方 6×5 长方形阵区摆放 25 枚棋子（点两枚己方棋子交换位置）。军旗必须放在底线的大本营，地雷只能放在最后两排（底线与倒数第二排），炸弹不能放在最前一排（前线）。'],
   };
-  if (SEATS.every((s) => ready[s])) {
-    state.phase = 'play';
-    state.turnSeat = 'wei';
-    addLog(state, '三方布阵完成，魏国先行。');
-  }
+  startIfReady(state);
   return state;
 }
 
@@ -1395,17 +1391,26 @@ function publishState() {
   const keys = roomRef ? Object.keys(roomRef.seats) : SEATS;
   const views = { _spec: viewFor(full, null) };
   for (const s of keys) views[s] = viewFor(full, s);
-  void lobby.action('publish', { views });
+  void lobby.action('publish', { views, hostState: full });
+}
+
+function startIfReady(state) {
+  if (state.over || state.phase !== 'deploy' || !SEATS.every((s) => state.ready[s])) return;
+  state.phase = 'play';
+  state.turnSeat = SEATS.find((s) => !state.out[s]);
+  addLog(state, `布阵完成，${SEAT_BASE[state.turnSeat]}先行。`);
 }
 
 function hostApply(seat, intent) {
-  if (!full || !intent || full.over) return false;
+  if (!full || !intent || full.over || !SEATS.includes(seat) || full.out[seat]) return false;
   // —— 认输：直接出局（只剩最后一方时该方获胜） ——
   if (intent.type === 'resign') {
-    if (!SEATS.includes(seat) || full.out[seat]) return false;
     eliminateSeat(full, seat, '认输');
-    if (!full.over && full.phase === 'play' && full.turnSeat === seat) {
-      full.turnSeat = nextActiveSeat(full, seat) || full.turnSeat;
+    if (full.phase === 'deploy') {
+      full.ready[seat] = true; // 出局不再等待布阵，不能由超时任务重新摆上棋子
+      startIfReady(full);
+    } else if (!full.over && full.turnSeat === seat) {
+      advanceTurn(full, seat);
     }
     return true;
   }
@@ -1433,11 +1438,8 @@ function hostApply(seat, intent) {
       const err = validateDeploySeat(full, seat);
       if (err) return { error: err };
       full.ready[seat] = true;
-      if (SEATS.every((s) => full.ready[s])) {
-        full.phase = 'play';
-        full.turnSeat = 'wei';
-        addLog(full, '三方布阵完成，魏国先行。');
-      } else {
+      startIfReady(full);
+      if (full.phase === 'deploy') {
         addLog(full, `${SEAT_BASE[seat]} 布阵完成，等待其他玩家…`);
       }
       return true;
@@ -1521,10 +1523,7 @@ function hostTimeoutMove(seat) {
   const act = aiChoose(full, seat, 'medium');
   if (!act) {
     eliminateSeat(full, seat, '超时无棋可走');
-    if (!full.over) {
-      const next = nextActiveSeat(full, seat);
-      if (next) full.turnSeat = next;
-    }
+    advanceTurn(full, seat);
   } else {
     performMove(full, act.from, act.to);
   }
@@ -1534,7 +1533,7 @@ function hostTimeoutMove(seat) {
   maybeAi();
 }
 function autoDeploySeat(seat) {
-  if (!isHost || !full || full.phase !== 'deploy' || full.ready[seat]) return;
+  if (!isHost || !full || full.over || full.phase !== 'deploy' || full.ready[seat]) return;
   hostApply(seat, { type: 'auto' });
   const res = hostApply(seat, { type: 'ready' });
   if (res && res.error) return;
@@ -1545,7 +1544,7 @@ function autoDeploySeat(seat) {
 }
 function scheduleDeployTimers() {
   if (!isHost || !full || full.phase !== 'deploy' || full.over) {
-    if (!full || full.phase !== 'deploy') clearDeployTimers();
+    clearDeployTimers();
     return;
   }
   const lim = turnLimitMs();
@@ -1565,7 +1564,7 @@ function scheduleDeployTimers() {
         const myEpoch = epoch;
         setTimeout(() => {
           autoDeployPending.delete(seat);
-          if (myEpoch !== epoch) return;
+          if (myEpoch !== epoch || !roomRef?.seats?.[seat]?.auto) return;
           autoDeploySeat(seat);
         }, 0);
       }
@@ -1600,10 +1599,7 @@ function maybeAi() {
     const act = aiChoose(full, curSeat, roomRef?.seats?.[curSeat]?.difficulty || 'medium');
     if (!act) {
       eliminateSeat(full, curSeat, '无棋可走');
-      if (!full.over) {
-        const next = nextActiveSeat(full, curSeat);
-        if (next) full.turnSeat = next;
-      }
+      advanceTurn(full, curSeat);
     } else {
       performMove(full, act.from, act.to);
     }
@@ -1637,7 +1633,9 @@ function onLobbyRoom(room, events) {
       closeMarkPop();
       myStartedAt = room.startedAt;
       loadMarksForRoom();
-      full = newFullGame(room);
+      resetRecordState();
+      full = room.hostState ?? newFullGame(room);
+      if (room.hostState) pieceSeq = Math.max(0, ...full.cells.map((p) => p?.id || 0));
       selected = null;
       deploySel = null;
       legalTargets = new Map();
@@ -1657,6 +1655,7 @@ function onLobbyRoom(room, events) {
       myStartedAt = room.startedAt;
       closeMarkPop();
       loadMarksForRoom();
+      resetRecordState();
     }
     msg = '';
     view = room.state || null;
@@ -1973,6 +1972,8 @@ function saveRecord() {
 function packCells(src) {
   return src.cells.map((p) => (p ? { s: p.seat, k: p.kind || null, h: !!p.hidden, f: !!p.flagShown } : null));
 }
+// 对局中只保存当前玩家可见的复盘；房主的完整帧暂存于内存，终局后才可查看。
+const completeFrames = new WeakMap();
 function recordFrameIfNeeded(v) {
   if (!v || v.phase !== 'play') return;
   // 房主用完整状态录制（复盘可看到双方所有棋子）；非房主按自己的可见视角录制（未亮明暗子保持背面）
@@ -1989,8 +1990,9 @@ function recordFrameIfNeeded(v) {
     out: src.out ? { ...src.out } : null,
     lastMove: src.lastMove ? { from: src.lastMove.from, to: src.lastMove.to } : null,
     log0: (src.log && src.log[0]) || '',
-    cells: packCells(src),
+    cells: packCells(v),
   };
+  if (canFull) completeFrames.set(frame, packCells(full));
   const frames = rec.frames;
   if (frames.length) {
     const last = frames[frames.length - 1];
@@ -2006,7 +2008,14 @@ function recordFrameIfNeeded(v) {
   } else {
     frames.push(frame);
   }
-  rec.partial = !canFull;
+  rec.partial = true;
+  if (canFull && frame.over) {
+    for (const f of rec.frames) {
+      if (completeFrames.has(f)) f.cells = completeFrames.get(f);
+    }
+    // 刷新前的历史只有本座位视角，继续使用这些帧而非丢弃。
+    rec.partial = rec.frames.some((f) => f.cells.some((p) => p?.h));
+  }
   rec.finished = !!frame.over;
   saveRecord();
 }
@@ -2023,6 +2032,7 @@ function closeReplay() {
   replayState.record = null;
 }
 function openReplay() {
+  if (!view?.over) return;
   const rec = ensureRecord(view) || record;
   if (!rec || !rec.frames || rec.frames.length < 2) return;
   closeMarkPop();
@@ -2108,16 +2118,22 @@ function showReplayFrame(k) {
   replaySlider.value = String(i);
   const result = frame.over ? ` · ${frame.winnerSeat ? (SEAT_BASE[frame.winnerSeat] || frame.winnerSeat) + ' 获胜' : '对局结束'}` : '';
   replayInfo.innerHTML =
-    `<b>${i + 1} / ${len} 帧</b> · ${frame.log0 || '—'}${result}` +
-    (rec.partial ? '<br />非房主视角录制：未亮明的暗子保持背面。' : '');
+    `<b>${i + 1} / ${len} 帧</b> · ${escapeText(frame.log0 || '—')}${escapeText(result)}` +
+    (rec.partial ? '<br />部分或全部回合按本机视角录制，未亮明的暗子保持背面。' : '');
 }
 
 function render() {
   const v = view;
+  if (!isMyTurn() || v?.phase !== 'play') {
+    selected = null;
+    legalTargets.clear();
+  }
+  if (v?.phase !== 'deploy' || v.ready[v.mySeat]) deploySel = null;
   autoMarkObserve(v);
   if (v) recordFrameIfNeeded(v);
   const my = v ? v.mySeat : null;
-  if (btnResign) btnResign.classList.toggle('hidden', !v || !my || !!v.over);
+  btnAgain.classList.toggle('hidden', !isHost || !v?.over);
+  if (btnResign) btnResign.classList.toggle('hidden', !v || !my || !!v.over || v.out[my]);
   const myTurn = isMyTurn();
   const deployPhase = v && v.phase === 'deploy';
   const canDeploy = v && deployPhase && my && !v.ready[my];
@@ -2200,6 +2216,10 @@ function render() {
   renderSide();
 }
 
+function escapeText(text) {
+  return String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
 function renderSide() {
   const v = view;
   const canReplay = !!(v && v.over && record && record.frames && record.frames.length >= 2);
@@ -2220,12 +2240,12 @@ function renderSide() {
   }
 
   // 布阵阶段
-  if (v.phase === 'deploy') {
+  if (v.phase === 'deploy' && !v.over) {
     const readyMe = !!(mySeat && v.ready[mySeat]);
     readyLineEl.innerHTML = SEATS.map((s) => {
       const seat = roomRef?.seats?.[s];
       const who = seat?.kind === 'ai' ? '电脑' : seat?.mine ? '你' : seat?.name || '玩家';
-      return `<span class="ready-tag${v.ready[s] ? ' ok' : ''}">${SEAT_BASE[s]}·${who}：${v.ready[s] ? '已布阵' : '布阵中…'}</span>`;
+      return `<span class="ready-tag${v.ready[s] ? ' ok' : ''}">${SEAT_BASE[s]}·${escapeText(who)}：${v.out[s] ? '已出局' : v.ready[s] ? '已布阵' : '布阵中…'}</span>`;
     }).join('');
     deployBoxEl.classList.remove('hidden');
     btnAutoDeploy.disabled = !mySeat || readyMe;
@@ -2233,15 +2253,18 @@ function renderSide() {
     if (!mySeat) {
       statusEl.textContent = '布阵阶段（观战）';
       subEl.textContent = '魏（下）、蜀（左上）、吴（右上）正在各自 6×5 长方形阵区摆放 25 枚棋子（丫字形棋盘三臂互成 120°，完全对称）。';
+    } else if (v.out[mySeat]) {
+      statusEl.textContent = '你已出局';
+      subEl.textContent = '等待其他玩家完成布阵。';
     } else if (readyMe) {
       statusEl.textContent = '你已确认布阵，等待其他势力…';
-      subEl.textContent = '三家都确认后立即开战（魏国先行）。';
+      subEl.textContent = '其余玩家都确认后立即开战。';
     } else {
       statusEl.textContent = `布阵阶段：请摆放你的棋子（${seatLabelRelative(mySeat)}）`;
       statusEl.classList.add('my');
       subEl.textContent = '点击两枚己方棋子交换位置；军旗必须放在底线的大本营，地雷只能放在最后两排（底线与倒数第二排），炸弹不能放在最前一排（前线），行营空着。摆好后点「确认布阵」。';
     }
-    logEl.innerHTML = v.log.slice(0, 10).map((t) => `<li>${t}</li>`).join('');
+    logEl.innerHTML = v.log.slice(0, 10).map((t) => `<li>${escapeText(t)}</li>`).join('');
     seatInfoEl.innerHTML = '';
     return;
   }
@@ -2287,7 +2310,7 @@ function renderSide() {
         ? '超过 1 分钟未重连将由电脑代打。'
         : '对方走完会自动同步过来。';
   }
-  logEl.innerHTML = v.log.slice(0, 10).map((t) => `<li>${t}</li>`).join('');
+  logEl.innerHTML = v.log.slice(0, 10).map((t) => `<li>${escapeText(t)}</li>`).join('');
 
   // 各势力剩余棋子数
   const alive = { wei: 0, shu: 0, wu: 0 };
@@ -2310,7 +2333,6 @@ function sendIntent(intent) {
     }
     if (res === true) {
       msg = '';
-      epoch += 1;
       clearTimeout(aiTimer);
       view = viewFor(full, mySeat);
       publishState();
@@ -2363,7 +2385,6 @@ function onCellClick(i) {
     if (isHost) {
       const res = hostApply(my, { type: 'swap', a: from, b: to });
       if (res === true) {
-        epoch += 1;
         view = viewFor(full, my);
         publishState();
         render();
@@ -2435,9 +2456,9 @@ boardEl.addEventListener('click', (ev) => {
 
 btnAutoDeploy.addEventListener('click', () => {
   if (!view || view.phase !== 'deploy' || !view.mySeat || view.ready[view.mySeat]) return;
+  deploySel = null;
   if (isHost) {
     hostApply(mySeat, { type: 'auto' });
-    epoch += 1;
     view = viewFor(full, mySeat);
     publishState();
     msg = '';
@@ -2451,6 +2472,15 @@ btnAutoDeploy.addEventListener('click', () => {
 
 btnReady.addEventListener('click', () => {
   if (!view || view.phase !== 'deploy' || !view.mySeat || view.ready[view.mySeat]) return;
+  if (!isHost) {
+    const err = validateDeploySeat(view, view.mySeat);
+    if (err) {
+      msg = err;
+      render();
+      return;
+    }
+  }
+  deploySel = null;
   if (isHost) {
     const res = hostApply(mySeat, { type: 'ready' });
     if (res && res.error) {
@@ -2502,7 +2532,7 @@ btnResign?.addEventListener('click', () => {
   sendIntent({ type: 'resign' });
 });
 btnAgain.addEventListener('click', () => {
-  if (!isHost) return;
+  if (!isHost || !view?.over) return;
   void lobby.action('again');
 });
 
@@ -2573,8 +2603,8 @@ const lobby = mountTableLobby({
   onLeave,
 });
 
-// 调试 / 测试钩子
-window.__sanguo = {
+// 完整棋局和调试操作只供本机自动化测试使用。
+if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) window.__sanguo = {
   state: () => view,
   record: () => (record ? { frames: record.frames ? record.frames.length : 0, stored: !!(record.key && (() => { try { return !!sessionStorage.getItem(record.key); } catch { return false; } })()), partial: !!record.partial } : null),
   replay: () => ({ open: !!replayPop && !replayPop.classList.contains('hidden'), index: replayState.index, frames: replayState.record ? replayState.record.frames.length : 0 }),

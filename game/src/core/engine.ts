@@ -382,13 +382,13 @@ function buildAdvanceMove(
     jumped = jumpTo !== landingPos;
     finalPos = jumpTo;
     if (isRunwayStart(color, jumpTo)) {
-      // ③ 跳到 a：只飞到 b，不再跳
-      runway = true;
-      finalPos = RUNWAY_END_POS;
+      // ③ 跳到 a：若入口撞机失败，动画和结算都止于入口。
       const atA = fightRing(RUNWAY_START_POS);
       if (atA === 'trade' || atA === 'lose') {
         selfLost = true;
       } else {
+        runway = true;
+        finalPos = RUNWAY_END_POS;
         const atCross = fightCross();
         if (atCross === 'trade' || atCross === 'lose') {
           selfLost = true;
@@ -528,53 +528,48 @@ export function rollDice(state: GameState, rng: Rng): EngineResult {
   return { state: next, events };
 }
 
-/** 判断走法是否合法（起飞允许指定任意一架仍在停机坪的己方飞机；编队必须与合法走法的整组飞机一致） */
-function isLegal(state: GameState, move: Move): boolean {
-  const player = state.players[state.turn];
-  if (!player) return false;
-  if (move.kind === 'launch') {
-    const plane = player.planes[move.planeId];
-    const ids = move.planeIds ?? [move.planeId];
-    return (
-      !!plane &&
-      state.dice != null &&
-      state.dice >= launchThreshold(state.rules) &&
-      plane.status === 'hangar' &&
-      ids.length === 1 &&
-      ids[0] === move.planeId
-    );
-  }
-  const ids = [...(move.planeIds ?? [])].sort().join(',');
-  const wxKey = (w: MoveWeather | null | undefined): string =>
-    w ? `${w.kind}:${w.cell}:${[...w.planeIds].sort().join(',')}:${w.home ? 1 : 0}:${w.paused ? 1 : 0}:${w.typhoonCell ?? ''}:${w.typhoonPos ?? ''}` : '';
-  const moveWx = wxKey(move.weather);
-  return state.legalMoves.some(
-    (m) =>
-      m.kind === 'advance' &&
-      [...m.planeIds].sort().join(',') === ids &&
-      m.fromPos === move.fromPos &&
-      m.landingPos === move.landingPos &&
-      m.finalPos === move.finalPos &&
-      m.selfLost === move.selfLost &&
-      wxKey(m.weather) === moveWx,
+/** 比较走法的 JSON 数据，允许字段顺序不同，不接受额外字段或隐式类型转换。 */
+function sameMoveData(expected: unknown, actual: unknown): boolean {
+  if (actual === expected) return true;
+  if (!expected || !actual || typeof expected !== 'object' || typeof actual !== 'object') return false;
+  if (Array.isArray(expected) !== Array.isArray(actual)) return false;
+  const keys = Object.keys(expected);
+  return keys.length === Object.keys(actual).length && keys.every(key =>
+    Object.prototype.hasOwnProperty.call(actual, key)
+    && sameMoveData((expected as Record<string, unknown>)[key], (actual as Record<string, unknown>)[key])
   );
 }
 
+/** 起飞可自选仍在停机坪的飞机；撞机、终点、天气等结果只取自引擎。 */
+function resolveMove(state: GameState, submitted: Move): Move | undefined {
+  if (!submitted || !Number.isInteger(submitted.planeId)) return;
+  const id = submitted.planeId;
+  if (submitted.kind === 'launch') {
+    if (state.players[state.turn].planes[id]?.status !== 'hangar') return;
+    if (!state.legalMoves.some(m => m.kind === 'launch')) return;
+    const launch = buildLaunchMove(id);
+    return sameMoveData(launch, submitted) ? launch : undefined;
+  }
+  return state.legalMoves.find(m => m.planeId === id && sameMoveData(m, submitted));
+}
+
 /** 执行一步合法走法 */
-export function applyMove(state: GameState, move: Move, rng: Rng = Math.random): EngineResult {
+export function applyMove(state: GameState, submitted: Move, rng: Rng = Math.random): EngineResult {
   if (state.phase !== 'await-move') throw new Error(`当前阶段不能走子: ${state.phase}`);
-  if (!isLegal(state, move)) throw new Error('非法的走法');
+  const move = resolveMove(state, submitted);
+  if (!move) throw new Error('非法的走法');
 
   const next = cloneState(state);
   const player = next.players[next.turn];
   const events: GameEvent[] = [];
-  const planeIds = move.planeIds && move.planeIds.length ? move.planeIds : [move.planeId];
+  const planeIds = move.planeIds;
 
   if (move.kind === 'launch') {
     for (const id of planeIds) {
       const p = player.planes[id];
       p.status = 'track';
       p.pos = DOOR_POS;
+      delete p.pausedSerial;
     }
   } else if (move.selfLost) {
     // 同归于尽 / 撞不过：攻方整队回停机坪

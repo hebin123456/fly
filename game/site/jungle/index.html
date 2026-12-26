@@ -129,8 +129,8 @@
         <div class="jg-card rules">
           <b>棋盘</b>：7 列 × 9 行。上下两端各有一个<b>兽穴</b>，兽穴周围三格是<b>陷阱</b>；中间有两条 2×3 的<b>河</b>。<br />
           <b>走法</b>：每回合走一只动物，上下左右一格，不能斜走；只有<b>鼠</b>能下水；<b>狮、虎</b>可以直线跳过河（横向跨 2 格、纵向跨 3 格），河路线上有鼠（不论敌我）就挡跳。不能走进自己的兽穴。<br />
-          <b>吃子</b>：象 > 狮 > 虎 > 豹 > 狼 > 狗 > 猫 > 鼠（同级互吃）；<b>鼠能吃象，象不能吃鼠</b>；敌方棋子走进你的陷阱后等级降为 0，你任意棋子都能吃它；河中的鼠只有河中的鼠能互吃。<br />
-          <b>胜负</b>：任意棋子走进对方兽穴立即获胜；吃光对方或对方无棋可走也胜。
+          <b>吃子</b>：象 > 狮 > 虎 > 豹 > 狼 > 狗 > 猫 > 鼠（同级互吃）；<b>鼠能吃象，象不能吃鼠</b>；敌方棋子走进你的陷阱后等级降为 0，你任意棋子都能吃它，且它离开陷阱前不能吃子；河中的鼠只有河中的鼠能互吃。<br />
+          <b>胜负</b>：任意棋子走进对方兽穴立即获胜；吃光对方或对方无棋可走也胜。连续 200 步未吃子判和。
         </div>
       </aside>
     </div>
@@ -195,7 +195,8 @@ let turnKey = '';
 function jungleFirstSeat() {
   const order = ['red', 'blue'];
   const seats = roomRef?.seats || {};
-  const me = mySeat || 'red';
+  if (order.every((c) => seats[c]?.kind === 'human')) return order[0];
+  const me = mySeat || order.find((c) => seats[c]?.kind === 'human') || 'red';
   if (roomRef?.rules?.first === 'ai') {
     for (const c of order) if (seats[c] && (seats[c].kind === 'ai' || seats[c].auto)) return c;
     return order[0];
@@ -210,15 +211,6 @@ function newState() {
   return { cells, turn, winner: null, over: false, moveCount: 0, noCapture: 0, log: [`对局开始，${COLOR_NAME[turn]}先行。`] };
 }
 
-function rebuildPos() {
-  if (!st) return;
-  for (const [i, p] of st.cells.entries()) if (p) posOf.set(p, i);
-}
-const posOf = new WeakMap();
-function idxOf(p) {
-  return posOf.get(p) ?? -1;
-}
-
 function addLog(text) {
   st.log.unshift(text);
   if (st.log.length > 30) st.log.pop();
@@ -230,19 +222,14 @@ function trapOwner(i) {
   return null;
 }
 
-function canCapture(att, target, targetIdx) {
-  rebuildPos();
+function canCapture(from, to) {
+  const att = st.cells[from];
+  const target = st.cells[to];
   if (att.color === target.color) return false;
-  const attInWater = RIVERS.has(idxOf(att));
-  const tgtInWater = RIVERS.has(targetIdx);
-  if (att.rank === 1) {
-    if (attInWater) return tgtInWater || trapOwner(targetIdx) === att.color;
-    if (tgtInWater) return false;
-  }
-  if (attInWater) return false;
-  if (tgtInWater) return att.rank === 1;
-  const weakened = trapOwner(targetIdx) === att.color;
-  if (weakened) return true;
+  // 水陆之间不能吃子。踩入敌方陷阱后战力为零，走出陷阱才恢复。
+  if (RIVERS.has(from) !== RIVERS.has(to)) return false;
+  if (trapOwner(from) === target.color) return false;
+  if (trapOwner(to) === att.color) return true;
   if (att.rank === 1 && target.rank === 8) return true;
   if (att.rank === 8 && target.rank === 1) return false;
   return att.rank >= target.rank;
@@ -251,7 +238,6 @@ function canCapture(att, target, targetIdx) {
 /** 棋子 i 的合法落点列表（只读 st，服务端/房主与客人共用） */
 function movesFor(i) {
   if (!st) return [];
-  rebuildPos();
   const p = st.cells[i];
   if (!p) return [];
   const [r, c] = rc(i);
@@ -273,49 +259,32 @@ function movesFor(i) {
       return;
     }
     if (t.color === p.color) return;
-    if (canCapture(p, t, j)) out.add(j);
+    if (canCapture(i, j)) out.add(j);
   };
 
   for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) tryStep(r + dr, c + dc);
 
   if (p.rank === 7 || p.rank === 6) {
-    const jumps = [];
-    for (const dir of [-1, 1]) {
-      const cc = c + dir;
-      if (!IN_BOARD(r, cc) || !RIVERS.has(idx(r, cc))) continue;
-      if (IN_BOARD(r, cc + dir) && RIVERS.has(idx(r, cc + dir)) && IN_BOARD(r, cc + 2 * dir) && !RIVERS.has(idx(r, cc + 2 * dir))) {
-        jumps.push([r, cc + 2 * dir, [idx(r, cc), idx(r, cc + dir)]]);
+    // 沿同一方向越过整段水域。水中有任一方的鼠，整条路线即被阻断。
+    for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      let nr = r + dr;
+      let nc = c + dc;
+      if (!IN_BOARD(nr, nc) || !RIVERS.has(idx(nr, nc))) continue;
+      while (RIVERS.has(idx(nr, nc)) && !st.cells[idx(nr, nc)]) {
+        nr += dr;
+        nc += dc;
       }
-    }
-    for (const dir of [-1, 1]) {
-      const rr = r + dir;
-      if (!IN_BOARD(rr, c) || !RIVERS.has(idx(rr, c))) continue;
-      if (
-        IN_BOARD(rr + dir, c) && RIVERS.has(idx(rr + dir, c)) &&
-        IN_BOARD(rr + 2 * dir, c) && RIVERS.has(idx(rr + 2 * dir, c)) &&
-        IN_BOARD(rr + 3 * dir, c) && !RIVERS.has(idx(rr + 3 * dir, c))
-      ) {
-        jumps.push([rr + 3 * dir, c, [idx(rr, c), idx(rr + dir, c), idx(rr + 2 * dir, c)]]);
-      }
-    }
-    for (const [nr, nc, water] of jumps) {
-      if (water.some((w) => st.cells[w] && st.cells[w].rank === 1)) continue;
-      const j = idx(nr, nc);
-      if (DENS.has(j)) {
-        if ((p.color === 'red' && j === DEN_RED) || (p.color === 'blue' && j === DEN_BLUE)) continue;
-        if (!st.cells[j]) out.add(j);
-        continue;
-      }
-      const t = st.cells[j];
-      if (!t) out.add(j);
-      else if (t.color !== p.color && canCapture(p, t, j)) out.add(j);
+      tryStep(nr, nc);
     }
   }
   return [...out];
 }
 
 function applyMove(from, to) {
-  rebuildPos();
+  if (!st || st.over || !Number.isInteger(from) || st.cells[from]?.color !== st.turn || !movesFor(from).includes(to)) return false;
+  selected = null;
+  dests = new Map();
+  msg = '';
   const p = st.cells[from];
   const target = st.cells[to];
   let text = `${COLOR_NAME[p.color]} ${NAME[p.rank]} 移动`;
@@ -328,7 +297,6 @@ function applyMove(from, to) {
   st.cells[to] = p;
   st.cells[from] = null;
   st.moveCount += 1;
-  rebuildPos();
   addLog(text);
   if (to === (p.color === 'red' ? DEN_BLUE : DEN_RED)) {
     st.over = true;
@@ -351,7 +319,6 @@ function applyMove(from, to) {
 }
 
 function allMovesFor(color) {
-  rebuildPos();
   const out = [];
   for (let i = 0; i < st.cells.length; i++) {
     const p = st.cells[i];
@@ -375,7 +342,6 @@ function manhattanToDen(i, color) {
 }
 
 function scoreMove(color, mv) {
-  rebuildPos();
   const p = st.cells[mv.from];
   const t = st.cells[mv.to];
   let s = 0;
@@ -387,30 +353,18 @@ function scoreMove(color, mv) {
   const before = manhattanToDen(mv.from, color);
   const after = manhattanToDen(mv.to, color);
   s += (before - after) * 3;
-  const trap = trapOwner(mv.to);
-  if (trap && trap !== color) s -= 14 + p.rank * 2;
-  const saved = st.cells[mv.from];
-  const savedTo = st.cells[mv.to];
+  // 在实际试走后的局面检查应手，防止忽略狮虎跳河吃子或放任对方一步进穴。
+  const enemy = color === 'red' ? 'blue' : 'red';
   st.cells[mv.to] = p;
   st.cells[mv.from] = null;
-  posOf.set(p, mv.to);
-  const enemy = color === 'red' ? 'blue' : 'red';
-  let danger = 0;
-  for (let j = 0; j < st.cells.length; j++) {
-    const e = st.cells[j];
-    if (!e || e.color !== enemy) continue;
-    const [er, ec] = rc(j);
-    const [pr, pc] = rc(mv.to);
-    if (Math.abs(er - pr) + Math.abs(ec - pc) === 1) {
-      if (canCapture(e, p, mv.to)) danger += 3 + p.rank * 3;
-      if (e.rank >= 6 && p.rank <= 8) danger += 0.5;
-    }
-  }
-  st.cells[mv.from] = saved;
-  st.cells[mv.to] = savedTo;
-  if (saved) posOf.set(saved, mv.from);
-  if (savedTo) posOf.set(savedTo, mv.to);
-  s -= danger;
+  const replies = allMovesFor(enemy);
+  st.cells[mv.from] = p;
+  st.cells[mv.to] = t;
+  if (!replies.length) return 100000;
+  if (replies.some((reply) => reply.to === denOf(enemy))) return s - 10000;
+  const threatened = replies.some((reply) => reply.to === mv.to);
+  if (threatened) s -= 8 + p.rank * 8;
+  else if (trapOwner(mv.to) === enemy) s += 90; // 下一步可进穴
   return s;
 }
 
@@ -466,14 +420,7 @@ function onIntent(seat, intent) {
   }
   if (st.turn !== seat) return;
   if (intent.type !== 'move') return;
-  const { from, to } = intent;
-  if (!Number.isInteger(from) || !Number.isInteger(to)) return;
-  const p = st.cells[from];
-  if (!p || p.color !== seat) return;
-  if (!movesFor(from).includes(to)) return;
-  selected = null;
-  dests = new Map();
-  applyMove(from, to);
+  if (!applyMove(intent.from, intent.to)) return;
   publish();
   render();
   maybeAi();
@@ -560,6 +507,11 @@ function maybeAi() {
 // ---------------------------------------------------------------- 大厅回调
 function onLobbyRoom(room, events) {
   const wasStarted = !!roomRef?.started;
+  if (resignArmed && roomRef?.startedAt !== room.startedAt) {
+    clearTimeout(resignTimer);
+    resignArmed = false;
+    btnResign.textContent = '认输';
+  }
   roomRef = room;
   isHost = room.isHost;
   mySeat = room.mySeat;
@@ -578,7 +530,6 @@ function onLobbyRoom(room, events) {
       clearTurnTimer();
       myStartedAt = room.startedAt;
       st = room.state ? JSON.parse(JSON.stringify(room.state)) : newState();
-      rebuildPos();
       selected = null;
       dests = new Map();
       msg = '';
@@ -593,11 +544,14 @@ function onLobbyRoom(room, events) {
       scheduleTurnTimer();
     }
   } else {
-    msg = '';
-    st = room.state || null;
-    if (st) rebuildPos();
-    selected = null;
-    dests = new Map();
+    const next = room.state || null;
+    if (room.startedAt !== myStartedAt || !next || next.over || next.moveCount !== st?.moveCount || next.turn !== mySeat) {
+      msg = '';
+      selected = null;
+      dests = new Map();
+    }
+    myStartedAt = room.startedAt;
+    st = next;
     render();
   }
 }
@@ -1162,7 +1116,8 @@ function render() {
     ctx.font = `900 ${Math.max(8, Math.round(br * 1.4))}px ui-rounded, system-ui, -apple-system, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(p.rank), bx, by + br * 0.06);
+    const trapped = trapOwner(i) && trapOwner(i) !== p.color;
+    ctx.fillText(trapped ? '0' : String(p.rank), bx, by + br * 0.06);
     ctx.restore();
   }
   renderSide();
@@ -1170,6 +1125,7 @@ function render() {
 
 function renderSide() {
   statusEl.className = 'status-text';
+  btnAgain.classList.toggle('hidden', !isHost);
   if (btnResign) btnResign.classList.toggle('hidden', !st || st.over || !mySeat);
   badgeEl.textContent = roomRef ? `第 ${roomRef.table} 桌 · ${mySeat ? '你执' + COLOR_NAME[mySeat] : '观战'}` : '斗兽棋';
   if (!st) {
@@ -1213,7 +1169,11 @@ function renderSide() {
   }
   msgEl.textContent = msg;
   msgEl.classList.toggle('hidden', !msg);
-  logEl.innerHTML = st.log.slice(0, 8).map((t) => `<li>${t}</li>`).join('');
+  logEl.replaceChildren(...st.log.slice(0, 8).map((text) => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    return li;
+  }));
 }
 
 // ---------------------------------------------------------------- 交互
@@ -1230,7 +1190,7 @@ function hitTest(ev) {
 
 function submitMove(from, to) {
   if (isHost) {
-    applyMove(from, to);
+    if (!applyMove(from, to)) return;
     publish();
     render();
     maybeAi();
@@ -1253,7 +1213,6 @@ canvas.addEventListener('click', (ev) => {
   const i = hitTest(ev);
   if (i < 0) return;
   msg = '';
-  rebuildPos();
   if (selected != null && dests.has(i)) {
     const from = selected;
     selected = null;
@@ -1350,7 +1309,7 @@ const lobby = mountTableLobby({
     },
   ],
   rulesNote: '与电脑对战时可选玩家先手或电脑先手；红方（下方）默认先走，走进对方兽穴获胜。',
-  rulesHtml: `<b>规则</b>：红方（下方）先行，每次走一只动物，上下左右一格；只有鼠能下水；狮虎可直线跳过河（水路有鼠挡着就不能跳）；鼠能吃象；走进对方陷阱的敌子等级归 0，可被任意棋子吃；进入对方兽穴立即获胜，吃光对方或对方无棋可走也胜。`,
+  rulesHtml: `<b>规则</b>：红方（下方）先行，每次走一只动物，上下左右一格；只有鼠能下水；狮虎可直线跳过河（水路有鼠挡着就不能跳）；鼠能吃象；走进对方陷阱的敌子等级归 0，可被任意棋子吃；进入对方兽穴立即获胜，吃光对方或对方无棋可走也胜。连续 200 步未吃子判和。`,
   onRoom: onLobbyRoom,
   onLeave,
 });

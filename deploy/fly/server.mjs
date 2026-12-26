@@ -9,6 +9,7 @@
  *   /army/           军棋（暗棋 / 翻翻棋）
  *   /checkers/       跳棋
  *   /jungle/         斗兽棋
+ *   /sanguo/         三国军棋
  *   /siguo/          四国军棋
  *   /tictactoe/      井字棋
  *   /shared/         tables.js / tables.css（各游戏共用的桌子大厅前端）
@@ -16,7 +17,7 @@
  *
  * 桌子模型：每个游戏固定 10 张桌子（1..10 号），第一个坐下的人自动成为房主；
  * 房主可以添加/移除电脑（低/中/高级）、修改规则、设密码、开始游戏、再来一局。
- * 飞行棋 / 五子棋 / 黑白棋由服务端跑权威规则（auth）；其余 5 个游戏采用房主权威中继
+ * 飞行棋 / 五子棋 / 黑白棋由服务端跑权威规则（auth）；其余 6 个游戏采用房主权威中继
  * （relay）：房主客户端每次状态变化调用 publish 上传各座位视图，其他人操作时发 intent 给房主。
  *
  * 接口：
@@ -102,9 +103,11 @@ function readJson(req, limit = 800000) {
     req.on('end', () => {
       if (!chunks.length) return resolve({});
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return reject(httpError(400, '请求格式错误'));
+        resolve(body);
       } catch {
-        reject(new Error('JSON 格式错误'));
+        reject(httpError(400, 'JSON 格式错误'));
       }
     });
     req.on('error', reject);
@@ -149,7 +152,6 @@ const TABLES_PER_GAME = 10;
 const WEATHER_KEYS = ['rain', 'typhoon', 'thunder'];
 const AI_DIFFS = ['easy', 'medium', 'hard'];
 const tables = new Map(); // `${game}:${id}` → table
-let tokenSeq = 0;
 const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
 // 未开局时页面关闭 / 断网后保留座位的宽限时间（期间刷新页面仍可凭 token 续座），超时按离开处理
 const DISCONNECT_GRACE_MS = Number(process.env.DISCONNECT_GRACE_MS) > 0 ? Number(process.env.DISCONNECT_GRACE_MS) : 120 * 1000;
@@ -159,7 +161,6 @@ const TURN_LIMIT_MS = Number(process.env.TURN_LIMIT_MS) > 0 ? Number(process.env
 const OFFLINE_TAKEOVER_MS =
   Number(process.env.OFFLINE_TAKEOVER_MS) > 0 ? Number(process.env.OFFLINE_TAKEOVER_MS) : 60 * 1000;
 const AI_DELAY_MS = 420;
-const INTENT_LOG_MAX = 60;
 // 手机手柄：一次性配对码有效期（扫码后绑定到已坐下的玩家座位，不另占座位）
 const CONTROL_CODE_TTL_MS =
   Number(process.env.CONTROL_CODE_TTL_MS) > 0 ? Number(process.env.CONTROL_CODE_TTL_MS) : 2 * 60 * 1000;
@@ -168,8 +169,7 @@ const CONTROL_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PUBLIC_ORIGIN = String(process.env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
 
 function newToken() {
-  tokenSeq += 1;
-  return `p${tokenSeq.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return crypto.randomBytes(24).toString('base64url');
 }
 function newControlCode(t) {
   for (let attempt = 0; attempt < 30; attempt++) {
@@ -266,7 +266,8 @@ function emptyTable(game, id) {
     state: null,
     views: null,
     rng: null,
-    intents: [],
+    hostState: null,
+    publishSeq: 0,
     timers: [],
     clients: new Map(), // token → res（含手柄 token）
     controllers: new Map(), // 手柄 token → { id, parentToken, name, createdAt }
@@ -469,10 +470,11 @@ function listActiveTables() {
   return out;
 }
 
-function broadcast(t, events = []) {
+function broadcast(t, events = [], privateSender = null) {
   t.version += 1;
   t.updatedAt = Date.now();
   for (const [tok, res] of t.clients) {
+    if (privateSender && tok !== privateSender && tok !== t.hostToken) continue;
     try {
       res.write(`data: ${JSON.stringify({ seq: t.version, events, room: publicTable(t, tok) })}\n\n`);
     } catch {
@@ -576,22 +578,24 @@ function scheduleAi(t) {
             t.game === 'gomoku' ? core.chooseGomokuAiMove(t.state, diff) : core.chooseReversiAiMove(t.state, diff);
           if (!mv) return;
           t.state = t.game === 'gomoku' ? core.gomokuPlace(t.state, mv[0], mv[1]) : core.reversiPlace(t.state, mv[0], mv[1]);
+          t.pendingUndo = null;
+          if (t.autoSeats.get(actorSeat)?.reason === 'timeout') clearAutoSeat(t, actorSeat);
           const last = t.state.moves[t.state.moves.length - 1];
-          broadcast(t, [{ type: 'move', color: last.color, r: mv[0], c: mv[1], ai: true }]);
           scheduleAi(t);
+          broadcast(t, [{ type: 'move', color: last.color, r: mv[0], c: mv[1], ai: true }]);
         } else if (t.game === 'fly') {
           if (t.state.phase === 'game-over') return;
           if (t.state.phase === 'await-roll') {
             const res = core.rollDice(t.state, t.rng);
             t.state = res.state;
-            broadcast(t, res.events);
             scheduleAi(t);
+            broadcast(t, res.events);
           } else if (t.state.phase === 'await-move') {
             const mv = core.chooseMove(t.state, t.rng);
             const res = core.applyMove(t.state, mv, t.rng);
             t.state = res.state;
-            broadcast(t, res.events);
             scheduleAi(t);
+            broadcast(t, res.events);
           }
         }
       } catch (err) {
@@ -625,19 +629,20 @@ function scheduleAi(t) {
 // ---------------------------------------------------------------- 开局 / 再来一局
 function startGame(t) {
   const def = GAME_DEFS[t.game];
+  if (def.auth && !core) throw httpError(503, '房间服务未就绪');
   clearTimers(t);
   clearTurnTimer(t);
   t.autoSeats = new Map();
   t.lastActorSeat = null;
   t.pendingUndo = null;
   t.started = true;
-  t.startedAt = Date.now();
+  t.startedAt = Math.max(Date.now(), t.startedAt + 1);
   t.views = null;
   t.state = null;
   t.rng = null;
-  t.intents = [];
+  t.hostState = null;
+  t.publishSeq = 0;
   if (!def.auth) return;
-  if (!core) throw httpError(503, '房间服务未就绪');
   if (t.game === 'gomoku') {
     // 执黑先行：首手固定为黑方座位（与谁坐无关，坐到黑方座位即先手）
     t.state = core.createGomoku(t.rules.renju !== false);
@@ -671,7 +676,7 @@ async function handleSit(req, res, game, id) {
     const token = String(body.token);
     return sendJson(res, 200, { token, room: publicTable(t, token) });
   }
-  if (t && t.password && String(body.password ?? '') !== t.password) {
+  if (t && t.password && String(body.password ?? '').trim() !== t.password) {
     return sendJson(res, 403, { error: '这张桌子设置了密码', needPassword: true });
   }
   const mode = body.mode === 'watch' ? 'watch' : 'sit';
@@ -726,10 +731,10 @@ function scheduleDisconnectTimer(t, parentToken) {
     if (t.started && ss && cc?.kind === 'human' && cc.token === parentToken) {
       // 对局中掉线：超过接管时间后由电脑代打，座位保留；玩家重新连上（主设备或手柄）即交还控制权
       if (!t.autoSeats) t.autoSeats = new Map();
-      if (!t.autoSeats.has(ss)) {
+      if (t.autoSeats.get(ss)?.reason !== 'offline') {
         t.autoSeats.set(ss, { reason: 'offline', since: Date.now() });
+        if (GAME_DEFS[t.game].auth && authActorSeat(t) === ss) scheduleAi(t);
         broadcast(t, [{ type: 'auto', seat: ss, reason: 'offline' }]);
-        if (GAME_DEFS[t.game].auth) scheduleAi(t);
       }
       return;
     }
@@ -751,6 +756,7 @@ function releaseMember(t, token) {
       t.seats[seat] = t.started ? { kind: 'ai', difficulty: 'medium' } : null;
     }
     t.autoSeats?.delete?.(seat);
+    t.pendingUndo = null;
   }
   clearControlArtifacts(t, token);
   t.members.delete(token);
@@ -787,8 +793,8 @@ function releaseMember(t, token) {
     closeTable(t);
     return;
   }
+  if (t.started && def.auth && seat && authActorSeat(t) === seat) scheduleAi(t);
   broadcast(t);
-  if (t.started && def.auth) scheduleAi(t);
 }
 
 // ---------------------------------------------------------------- 悔棋 / 认输（五子棋、黑白棋、飞行棋等 auth 游戏）
@@ -818,8 +824,7 @@ function applyBoardGameUndo(t, seat) {
   }
   t.state = next;
   t.pendingUndo = null;
-  clearTimers(t);
-  clearTurnTimer(t);
+  scheduleAi(t);
   broadcast(t, [{ type: 'undo', seat }]);
 }
 
@@ -835,6 +840,9 @@ function handleAction(t, body) {
   const action = String(body.action || '');
   const isHost = token === t.hostToken;
   const inLobby = !t.started;
+  if (body.startedAt != null && body.startedAt !== t.startedAt) {
+    throw httpError(409, '对局已更新，请在当前对局操作');
+  }
   const seatKeys = seatsOf(t);
   const needHost = () => {
     if (!isHost) throw httpError(403, '只有房主可以这样操作');
@@ -869,6 +877,7 @@ function handleAction(t, body) {
     if (member.seat && member.seat !== seat) {
       const old = t.seats[member.seat];
       if (old?.kind === 'human' && old.token === token) t.seats[member.seat] = null;
+      clearControlArtifacts(t, token);
     }
     t.seats[seat] = { kind: 'human', token, name: member.name };
     member.seat = seat;
@@ -882,6 +891,7 @@ function handleAction(t, body) {
     if (member.seat) {
       const cur = t.seats[member.seat];
       if (cur?.kind === 'human' && cur.token === token) t.seats[member.seat] = null;
+      clearControlArtifacts(t, token);
       member.seat = null;
       broadcast(t);
     }
@@ -934,8 +944,8 @@ function handleAction(t, body) {
     if (occupied < def.min) throw httpError(400, `至少需要 ${def.min} 个座位（可以给空位添加电脑）`);
     if (def.allSeats && occupied < seatKeys.length) throw httpError(400, '所有座位都要坐满（空位可以添加电脑）');
     startGame(t);
-    broadcast(t, [{ type: 'start' }]);
     scheduleAi(t);
+    broadcast(t, [{ type: 'start' }]);
     return;
   }
   if (action === 'again') {
@@ -944,15 +954,20 @@ function handleAction(t, body) {
     const occupied = occupiedCount(t);
     if (occupied < def.min) throw httpError(400, '座位不足，无法再来一局');
     startGame(t);
-    broadcast(t, [{ type: 'again' }]);
     scheduleAi(t);
+    broadcast(t, [{ type: 'again' }]);
     return;
   }
   if (action === 'publish') {
     needHost();
     if (!t.started) throw httpError(409, '对局还没有开始');
     if (def.auth) throw httpError(400, '该游戏由服务端判定，不需要上传状态');
+    // 只接受更新的整局快照，避免并发请求乱序回滚棋盘。
+    const seq = body.publishSeq ?? t.publishSeq + 1;
+    if (!Number.isSafeInteger(seq) || seq <= t.publishSeq) return;
+    t.publishSeq = seq;
     t.views = body.views && typeof body.views === 'object' ? body.views : {};
+    t.hostState = body.hostState ?? null;
     broadcast(t, [{ type: 'state' }]);
     return;
   }
@@ -960,9 +975,8 @@ function handleAction(t, body) {
     if (!t.started) throw httpError(409, '对局还没有开始');
     if (def.auth) throw httpError(400, '该游戏请直接发送走法');
     if (!member.seat) throw httpError(403, '只有入座的玩家才能操作');
-    t.intents.push({ seat: member.seat, intent: body.intent });
-    if (t.intents.length > INTENT_LOG_MAX) t.intents.shift();
-    broadcast(t, [{ type: 'intent', seat: member.seat, intent: body.intent }]);
+    // 布阵交换位置等意图仅发给房主和发起端，其余玩家等房主发布各自的视图。
+    broadcast(t, [{ type: 'intent', seat: member.seat, intent: body.intent }], token);
     return;
   }
   if (action === 'close') {
@@ -997,7 +1011,7 @@ function handleAction(t, body) {
     if (foeSeat && (foeSeat.kind === 'ai' || t.autoSeats?.has(foe))) {
       applyBoardGameUndo(t, member.seat);
     } else {
-      t.pendingUndo = { seat: member.seat, name: t.members.get(token)?.name || '', at: Date.now() };
+      t.pendingUndo = { seat: member.seat, name: member.name, at: Date.now() };
       broadcast(t, [{ type: 'undo-request', seat: member.seat }]);
     }
     return;
@@ -1060,8 +1074,8 @@ function handleAction(t, body) {
     clearAutoSeat(t, member.seat); // 本人操作即视为回到游戏中，收回电脑代打
     const res = core.rollDice(t.state, t.rng);
     t.state = res.state;
-    broadcast(t, res.events);
     scheduleAi(t);
+    broadcast(t, res.events);
     return;
   }
   if (action === 'move') {
@@ -1071,8 +1085,8 @@ function handleAction(t, body) {
       if (t.state.finished) throw httpError(409, '对局已经结束');
       if (member.seat !== t.state.turn) throw httpError(403, '还没轮到你');
       const mv = body.move || {};
-      const r = Number(mv.r);
-      const c = Number(mv.c);
+      const { r, c } = mv;
+      if (!Number.isInteger(r) || !Number.isInteger(c)) throw httpError(400, '坐标必须是整数');
       let next;
       try {
         next = t.game === 'gomoku' ? core.gomokuPlace(t.state, r, c) : core.reversiPlace(t.state, r, c);
@@ -1083,8 +1097,8 @@ function handleAction(t, body) {
       t.pendingUndo = null;
       t.state = next;
       const last = t.state.moves[t.state.moves.length - 1];
-      broadcast(t, [{ type: 'move', color: last.color, r, c }]);
       scheduleAi(t);
+      broadcast(t, [{ type: 'move', color: last.color, r, c }]);
       return;
     }
     if (t.game === 'fly') {
@@ -1099,8 +1113,8 @@ function handleAction(t, body) {
       }
       clearAutoSeat(t, member.seat);
       t.state = res.state;
-      broadcast(t, res.events);
       scheduleAi(t);
+      broadcast(t, res.events);
       return;
     }
   }
@@ -1117,7 +1131,7 @@ async function handleApi(req, res, pathname, url) {
     if (parts.length === 2 && req.method === 'GET') {
       const gameParam = url.searchParams.get('game');
       if (gameParam) {
-        if (!GAME_DEFS[gameParam]) return sendJson(res, 404, { error: '没有这个游戏' });
+        if (!GAME_KEYS.includes(gameParam)) return sendJson(res, 404, { error: '没有这个游戏' });
         return sendJson(res, 200, {
           game: gameParam,
           capacity: GAME_DEFS[gameParam].seats.length,
@@ -1127,7 +1141,7 @@ async function handleApi(req, res, pathname, url) {
       return sendJson(res, 200, { tables: listActiveTables() });
     }
     const game = parts[2];
-    if (!GAME_DEFS[game]) return sendJson(res, 404, { error: '没有这个游戏' });
+    if (!GAME_KEYS.includes(game)) return sendJson(res, 404, { error: '没有这个游戏' });
     // /api/tables/:game/:id/sit
     if (parts.length === 5 && parts[4] === 'sit' && req.method === 'POST') {
       const id = Number(parts[3]);
@@ -1186,7 +1200,7 @@ async function handleApi(req, res, pathname, url) {
       const parent = t.members.get(info.parentToken);
       const seat = parent?.seat;
       const cur = seat ? t.seats[seat] : null;
-      if (!parent || cur?.kind !== 'human' || cur.token !== info.parentToken) {
+      if (!parent || seat !== info.seat || cur?.kind !== 'human' || cur.token !== info.parentToken) {
         t.controlCodes.delete(code);
         return sendJson(res, 410, { error: '座位主人已经离开了' });
       }
@@ -1219,7 +1233,13 @@ async function handleApi(req, res, pathname, url) {
     if (tail === 'state' && req.method === 'GET') {
       const token = String(url.searchParams.get('token') || '');
       if (!t || !resolveSession(t, token)) return sendJson(res, 401, { error: '会话已失效' });
-      return sendJson(res, 200, { seq: t.version, events: [], room: publicTable(t, token) });
+      const room = publicTable(t, token);
+      // 暗棋完整局面仅在房主主设备刷新时恢复，不混入任何座位视图、广播或手柄响应。
+      if (room.isHost && !GAME_DEFS[game].auth) {
+        room.publishSeq = t.publishSeq;
+        if (t.hostState) room.hostState = t.hostState;
+      }
+      return sendJson(res, 200, { seq: t.version, events: [], room });
     }
     if (tail === 'events' && req.method === 'GET') {
       const token = String(url.searchParams.get('token') || '');
@@ -1260,8 +1280,8 @@ async function handleApi(req, res, pathname, url) {
       };
       send();
       if (handedBackSeat) {
+        if (GAME_DEFS[t.game].auth && authActorSeat(t) === handedBackSeat) scheduleAi(t);
         broadcast(t, [{ type: 'auto', seat: handedBackSeat, reason: null }]);
-        if (GAME_DEFS[t.game].auth) scheduleAi(t);
       }
       if (sess0?.controller) {
         broadcast(t, [{ type: 'control', action: 'presence', id: sess0.controller.id, connected: true }]);

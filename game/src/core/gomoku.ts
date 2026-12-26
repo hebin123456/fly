@@ -152,54 +152,66 @@ export function checkGomokuWin(
   return null;
 }
 
-/** 沿某方向，在 (r,c) 周围偏移 -4..4 范围内的空点 */
-function nearbyEmptyOffsets(board: number[][], r: number, c: number, dr: number, dc: number, range: number): [number, number][] {
-  const size = board.length;
-  const out: [number, number][] = [];
-  for (let k = -range; k <= range; k++) {
-    if (k === 0) continue;
-    const x = r + dr * k;
-    const y = c + dc * k;
-    if (x >= 0 && x < size && y >= 0 && y < size && board[x][y] === 0) out.push([x, y]);
-  }
-  return out;
-}
-
-/**
- * 判断黑棋落在 (r,c) 是否构成禁手（调用前 board[r][c] 必须为空）。
- * 若该手恰好成五（且没有长连之外的禁手），返回 null（允许，直接胜）。
- */
+/** 黑棋能否在 (r,c) 合法落子。递归试延伸时使用同一个副本，逐层撤回。 */
 export function gomokuForbiddenAt(board: number[][], r: number, c: number): ForbiddenKind | null {
   if (!gomokuInBounds(r, c, board.length) || board[r][c] !== 0) return null;
-  const b = cloneBoard(board);
-  b[r][c] = 1; // 试放黑子
+  return forbiddenAfterPlacement(cloneBoard(board), r, c);
+}
 
-  const runs = DIRS.map(([dr, dc]) => runThrough(b, r, c, 1, dr, dc));
-  const maxRun = Math.max(...runs.map((x) => x.count));
-  const hasExactFive = runs.some((x) => x.count === 5);
-  if (hasExactFive) return null; // 五连优先：成五即胜，不判禁手
-  if (maxRun >= 6) return 'overline';
+function forbiddenAfterPlacement(board: number[][], r: number, c: number): ForbiddenKind | null {
+  board[r][c] = 1;
+  try {
+    const runs = DIRS.map(([dr, dc]) => runThrough(board, r, c, 1, dr, dc).count);
+    if (runs.includes(5)) return null; // 五连优先
+    if (runs.some(n => n > 5)) return 'overline';
 
-  // 四：某方向存在一个空点，补上后正好成五（该方向上形成「四」）
-  let fours = 0;
-  let threes = 0;
-  for (const [dr, dc] of DIRS) {
-    let hasFour = false;
-    let hasOpenThree = false;
-    for (const [x, y] of nearbyEmptyOffsets(b, r, c, dr, dc, 4)) {
-      b[x][y] = 1;
-      const run = runThrough(b, r, c, 1, dr, dc);
-      if (run.count === 5) hasFour = true;
-      if (run.count === 4 && run.openEnds === 2) hasOpenThree = true;
-      b[x][y] = 0;
+    let fours = 0;
+    const threes: [number, number][][] = [];
+    for (const [dr, dc] of DIRS) {
+      const at = (i: number) => board[r + i * dr]?.[c + i * dc];
+      // 只检查包含新子的连续窗口。活四两端是同一组四子，同线的两个冲四则分别计数。
+      const groups = new Set<number>();
+      const extensions: [number, number][] = [];
+      for (const length of [5, 4]) {
+        for (let start = 1 - length; start <= 0; start++) {
+          const end = start + length;
+          let gap = 0;
+          let mask = 0;
+          for (let i = start; i < end; i++) {
+            const stone = at(i);
+            if (stone === 1) mask |= 1 << (i + 4);
+            else if (stone === 0 && gap === 0) gap = i;
+            else { gap = 0; break; } // 遇白子、出界或多个空格
+          }
+          if (!gap) continue; // 偏移 0 一定是刚放入的黑子
+          if (length === 5) {
+            if (at(start - 1) !== 1 && at(end) !== 1) groups.add(mask);
+          } else if (at(start - 1) === 0 && at(end) === 0 && at(start - 2) !== 1 && at(end + 1) !== 1) {
+            // 补成直四后，两端均须能恰好成五，单端长连不能算活三。
+            extensions.push([r + gap * dr, c + gap * dc]);
+          }
+        }
+      }
+      fours += groups.size;
+      if (fours >= 2) return 'double-four';
+      if (extensions.length) threes.push(extensions);
     }
-    if (hasFour) fours++;
-    else if (hasOpenThree) threes++;
+
+    // 延伸本身若成五或为禁手，原来的三就是假活三。只有多方向同时成三时才需递归。
+    if (threes.length >= 2) {
+      let legalThrees = 0;
+      for (const extensions of threes) {
+        if (extensions.some(([x, y]) =>
+          !DIRS.some(([dr, dc]) => runThrough(board, x, y, 1, dr, dc).count === 5)
+          && !forbiddenAfterPlacement(board, x, y)
+        )) legalThrees++;
+        if (legalThrees >= 2) return 'double-three';
+      }
+    }
+    return null;
+  } finally {
+    board[r][c] = 0;
   }
-  if (fours >= 2) return 'double-four';
-  if (fours === 0 && threes >= 2) return 'double-three';
-  // 黑棋一手同时形成四和三：四三合法（不是禁手），这里 threes 只在无四时计
-  return null;
 }
 
 /** 当前局面下黑方所有禁手点（用于界面标记，只会检查棋子附近的空点） */
@@ -332,14 +344,18 @@ export function chooseGomokuAiMove(state: GomokuState, difficulty: AIDifficulty 
       if (!(state.renju && ai === 'black' && gomokuForbiddenAt(state.board, r, c))) return [r, c];
     }
   }
-  // 对手下一手能赢 → 必须堵（白方对黑方要小心别堵在禁手点上也无所谓，白无禁手）
-  const blocks = cands.filter(([r, c]) => pointScore(board, r, c, foe) >= 1_000_000);
+  // 对手的禁手不会构成有效威胁，尤其不能为堵长连漏掉真正的五连。
+  const foeScore = (r: number, c: number): number => {
+    const score = pointScore(board, r, c, foe);
+    return state.renju && foe === 'black' && gomokuForbiddenAt(board, r, c) ? 0 : score;
+  };
+  const blocks = cands.filter(([r, c]) => foeScore(r, c) >= 1_000_000);
   if (blocks.length) return blocks[0];
 
   if (difficulty === 'easy') {
     if (Math.random() < 0.72) return cands[Math.floor(Math.random() * cands.length)];
     const scored = cands
-      .map(([r, c]) => ({ r, c, s: pointScore(board, r, c, ai) + pointScore(board, r, c, foe) * 0.6 }))
+      .map(([r, c]) => ({ r, c, s: pointScore(board, r, c, ai) + foeScore(r, c) * 0.6 }))
       .sort((a, b) => b.s - a.s);
     const top = scored.slice(0, Math.max(1, Math.ceil(scored.length * 0.35)));
     const pick = top[Math.floor(Math.random() * top.length)];
@@ -351,7 +367,7 @@ export function chooseGomokuAiMove(state: GomokuState, difficulty: AIDifficulty 
   let bestMoves: [number, number][] = [];
   for (const [r, c] of cands) {
     const atk = pointScore(board, r, c, ai);
-    const def = pointScore(board, r, c, foe);
+    const def = foeScore(r, c);
     let s = atk + def * 0.82;
     s += (state.size - (Math.abs(r - mid) + Math.abs(c - mid))) * 1.5;
     if (difficulty === 'hard') {
@@ -359,7 +375,7 @@ export function chooseGomokuAiMove(state: GomokuState, difficulty: AIDifficulty 
       let foeBest = 0;
       for (const [r2, c2] of candidateCells(board, 1)) {
         const fs = pointScore(board, r2, c2, foe);
-        if (fs > foeBest) foeBest = fs;
+        if (fs > foeBest && !(state.renju && foe === 'black' && gomokuForbiddenAt(board, r2, c2))) foeBest = fs;
       }
       board[r][c] = 0;
       s -= foeBest * 0.62;

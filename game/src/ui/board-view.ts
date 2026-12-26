@@ -393,8 +393,8 @@ export class BoardView {
         dstEls.push(g);
       }
     }
-    // 落点标记叠在来源圈之上
-    for (const g of dstEls) this.choicesLayer.append(g);
+    // 落点与另一架可选飞机重合时，优先响应飞机本身，避免误走前一架。
+    this.choicesLayer.prepend(...dstEls);
   }
 
   // ------------------------------------------------------------ 飞行动画
@@ -473,6 +473,8 @@ export class BoardView {
     }
     if (!movers.length) return;
 
+    // 换桌或重新开局会重新创建棋子。旧动画不得操作新对局的 DOM。
+    const stale = () => !movers[0].el.isConnected;
     const tweenAll = async (ms: number, arc: number, targetOf: (m: Mover) => PieceLayout): Promise<void> => {
       await Promise.all(
         movers.map(async (m) => {
@@ -487,6 +489,7 @@ export class BoardView {
     // 反弹时：先正向走到终点（forwardCount 步），之后的段是往回走
     const forwardCount = move.kind === 'advance' ? FINISH_POS - (move.fromPos ?? 0) : 1;
     for (let i = 0; i < legs.length; i++) {
+      if (stale()) return;
       const { pos, kind } = legs[i];
       const isFinal = i === legs.length - 1;
       if (isFinal && move.finished) {
@@ -517,6 +520,7 @@ export class BoardView {
       }));
     }
 
+    if (stale()) return;
     // —— 天气效果动画 ——
     const wx = move.weather;
     if (wx) {
@@ -542,6 +546,7 @@ export class BoardView {
       // 下雨：飞机留在原地，只播放雨滴特效
     }
 
+    if (stale()) return;
     // 攻方被撞回停机坪（同归于尽 / 撞不过）
     const jobs: Promise<void>[] = [];
     if (move.selfLost) {

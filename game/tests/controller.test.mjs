@@ -192,6 +192,11 @@ try {
   const pNew = (await pair('gomoku', 2, host2)).body;
   r = await claim('gomoku', 2, pNew.code);
   check('过期后重新生成的配对码仍可使用', r.status === 200);
+  const oldPad = r.body.token;
+  const oldCode = (await pair('gomoku', 2, host2)).body.code;
+  await act('gomoku', 2, host2, 'sit-seat', { seat: 'white' });
+  check('换座后原手柄失效', (await stateOf('gomoku', 2, oldPad)).status === 401);
+  check('换座后原二维码无效', (await claim('gomoku', 2, oldCode)).status === 410);
   await act('gomoku', 2, host2, 'close');
 
   // ================================================================ 手柄权限与 auth 走子

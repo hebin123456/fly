@@ -253,7 +253,8 @@ export function chooseReversiAiMove(state: ReversiState, difficulty: AIDifficult
     const copy = cloneBoard(state.board);
     copy[r][c] = me;
     for (const [fr, fc] of flips) copy[fr][fc] = me;
-    const beta = best === -Infinity ? Infinity : -best;
+    // 分数均为整数。并列候选必须精确求值，只有严格劣于当前最佳才能剪枝。
+    const beta = 1 - best;
     const val = -negamax(copy, otherReversiColor(color), depth - 1, -Infinity, beta);
     if (val > best + 1e-9) {
       best = val;

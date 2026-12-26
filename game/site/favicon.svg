@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>FLY 棋类游戏大厅</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.45" y2="1">
+      <stop stop-color="#48c6fc"/>
+      <stop offset="1" stop-color="#0865cd"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#sky)"/>
+  <path fill="#06469d" d="m22 36 4 17 10-9 10 6 9-35z"/>
+  <path fill="#a9e6ff" d="m22 34 4 16 7-11 20-23z"/>
+  <path fill="#fff" d="M9 28 53 12q3-1 2 3L45 47q-.6 2-3 1L28 38l18-19-24 15-13-4q-3-1 0-2"/>
+</svg>

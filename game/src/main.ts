@@ -8,7 +8,6 @@ import {
   RUNWAY_END_POS,
   RUNWAY_START_POS,
   WEATHER_KEYS,
-  applyMove,
   cellOfPos,
   currentPlayer,
   finishedCount,
@@ -217,7 +216,6 @@ function describeMove(after: GameState, color: ColorKey, move: Move, before: Gam
     } else {
       captureText = `撞机！${namesOf(move.captured)} ${move.captured.length} 架飞机在 ${cellsOf(move.captured)} 被撞回停机坪`;
     }
-    if (move.selfLost && captureText.startsWith('撞机！')) captureText = `同归于尽！${captureText.slice(3)}`;
     parts.push(captureText);
     tone = 'cap';
   }
@@ -315,14 +313,14 @@ function refresh(): void {
   btnResign?.classList.toggle('hidden', !roomInfo?.started || !roomInfo?.mySeat || over);
 
   // 回合标题
-  turnName.textContent = human ? '你的回合' : `${name} 的回合`;
+  turnName.textContent = over ? '本局结束' : human ? '你的回合' : `${name} 的回合`;
   turnDot.style.background = meta.css;
   turnDot.style.boxShadow = `0 0 0 4px ${hexToRgba(meta.css, 0.24)}`;
 
   let sub = '';
-  if (game.phase === 'await-roll') sub = human ? (busy ? '掷骰中…' : '点击「掷骰子」') : '正在思考…';
-  else if (game.phase === 'await-move') sub = human ? (busy ? '移动中…' : '选择要移动的飞机') : '正在选择走法…';
-  else sub = '对局结束';
+  if (game.phase === 'await-roll') sub = human ? (busy || roomPending ? '掷骰中…' : '点击「掷骰子」') : '正在思考…';
+  else if (game.phase === 'await-move') sub = human ? (busy || roomPending ? '移动中…' : '选择要移动的飞机') : '正在选择走法…';
+  else sub = game.winner ? `${COLOR_META[game.winner].name}获胜` : '对局结束';
   turnSub.textContent = sub;
 
   if (game.sixStreak >= 2 && !over) {
@@ -372,7 +370,7 @@ function renderGame(): void {
 
 // ---------------------------------------------------------------- 对局操作（统一走服务端）
 function onPickChoice(move: Move, slot?: number): void {
-  if (!game || !roomInfo || roomPending) return;
+  if (!game || !roomInfo || roomPending || busy) return;
   if (game.phase !== 'await-move') return;
   const actor = currentPlayer(game);
   if (actor.kind !== 'human' || actor.color !== roomInfo.mySeat) return;
@@ -383,15 +381,16 @@ function onPickChoice(move: Move, slot?: number): void {
 }
 
 btnRoll.addEventListener('click', () => {
-  if (!game || !roomInfo || roomPending) return;
+  if (!game || !roomInfo || roomPending || busy) return;
   if (game.phase !== 'await-roll') return;
   const actor = currentPlayer(game);
   if (actor.kind !== 'human' || actor.color !== roomInfo.mySeat) return;
   roomPending = true;
   gameBoard.clearChoices();
   refresh();
+  const mySession = session;
   void lobby.action('roll').then((room) => {
-    if (!room) {
+    if (session === mySession && !room) {
       roomPending = false;
       refresh();
     }
@@ -534,32 +533,29 @@ btnResign?.addEventListener('click', () => {
   resignArmed = false;
   if (resignTimer) window.clearTimeout(resignTimer);
   btnResign.textContent = '认输';
-  void lobby.action('resign').then((room) => {
-    if (room) {
-      // 认输由服务端判定，结果状态会通过 SSE / 响应 room 同步到 showRoomResult
-      roomInfo = room;
-      if (room.state) {
-        game = room.state as GameState;
-        refresh();
-        showRoomResult();
-      }
-    }
-  });
+  // 只处理有序 SSE 帧，避免旧局网络响应覆盖再来一局的状态。
+  void lobby.action('resign');
 });
 
 // ---------------------------------------------------------------- 房间（服务端权威）同步
 let roomQueue: { room: TableRoom; events: GameEvent[] }[] = [];
-let roomQueueRunning = false;
 let roomAutoKey = '';
 let roomPending = false;
 
-function exitGame(): void {
+function resetSession(): void {
   session += 1;
   busy = false;
   roomPending = false;
-  game = null;
+  roomAutoKey = '';
   roomQueue = [];
-  roomQueueRunning = false;
+  resignArmed = false;
+  if (resignTimer) window.clearTimeout(resignTimer);
+  if (btnResign) btnResign.textContent = '认输';
+}
+
+function exitGame(): void {
+  resetSession();
+  game = null;
   gameBoard.clearChoices();
   overlay.classList.add('hidden');
   overlay.innerHTML = '';
@@ -572,11 +568,7 @@ function enterRoomGame(room: TableRoom): void {
   if (!room.state) return;
   const rules = room.rules as { launch?: LaunchRule; weathers?: WeatherKey[]; stack?: boolean };
   lastRules = { launch: rules.launch ?? 'six-only', weathers: rules.weathers ?? [], stack: !!rules.stack };
-  session += 1;
-  busy = false;
-  roomPending = false;
-  roomAutoKey = '';
-  roomQueue = [];
+  resetSession();
   enteredStartedAt = room.startedAt;
   game = room.state as GameState;
   gameStartTs = room.startedAt || Date.now();
@@ -586,7 +578,7 @@ function enterRoomGame(room: TableRoom): void {
   viewLobby.classList.add('hidden');
   viewGame.classList.remove('hidden');
   ruleChip.textContent = ruleChipText(lastRules);
-  dice.setFace(null, '#1f2937');
+  dice.setFace(game.dice, COLOR_META[currentPlayer(game).color].css);
   const roomWx = WEATHER_KEYS.filter((k) => (lastRules.weathers ?? []).includes(k));
   addLog(null, `桌子 ${room.table} 对局开始！落在本色格跳 4 格（直道门口不跳），航道只击落与直道交汇格，直道须刚好到达；1 撞 2、2 撞 3 同归于尽，1 撞 3 撞不过。`);
   addLog(null, `叠子编队：${lastRules.stack ? '开启' : '关闭'}${roomWx.length ? `；天气：${roomWx.map((k) => WEATHER_META[k].name).join('、')}` : '；天气未开启'}。`);
@@ -596,6 +588,7 @@ function enterRoomGame(room: TableRoom): void {
   renderGame();
   window.scrollTo({ top: 0 });
   syncRoomTurn();
+  if (game.phase === 'game-over') showRoomResult();
 }
 
 function onLobbyRoom(room: TableRoom, events: TableEvent[]): void {
@@ -609,67 +602,57 @@ function onLobbyRoom(room: TableRoom, events: TableEvent[]): void {
     enterRoomGame(room);
     return;
   }
-  if (!events.length) {
-    if (room.state !== game) {
-      game = room.state as GameState;
-      renderGame();
-      syncRoomTurn();
-    }
-    return;
-  }
+  // 连接状态和重连快照也按到达顺序排队，不能在动画中途覆盖正在播放的棋盘。
   roomQueue.push({ room, events: events as GameEvent[] });
   void drainRoomQueue();
 }
 
 async function drainRoomQueue(): Promise<void> {
-  if (roomQueueRunning) return;
-  roomQueueRunning = true;
+  if (busy) return;
+  const mySession = session;
+  busy = true;
   try {
     while (roomQueue.length) {
       const msg = roomQueue.shift()!;
       const cur = game;
       const next = msg.room.state as GameState | null;
       if (!cur || !next) continue;
-      const evs = msg.events || [];
-      const fast = roomQueue.length > 3;
-      const hasMove = evs.some((e) => e.type === 'move');
-      const rollEv = evs.find((e) => e.type === 'roll') as { type: 'roll'; color: ColorKey; dice: number } | undefined;
-      if (!hasMove) {
-        if (rollEv && !fast) {
-          btnRoll.disabled = true;
-          btnRoll.textContent = '掷骰中…';
-          dice.setFace(null);
-          await dice.roll(rollEv.dice, COLOR_META[rollEv.color].css, scaled(600));
+      const evs = msg.events;
+      const fast = roomQueue.length > 3 || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const move = evs.find(e => e.type === 'move');
+      const roll = evs.find(e => e.type === 'roll');
+      if (roll) {
+        if (fast) dice.setFace(roll.dice, COLOR_META[roll.color].css);
+        else {
+          refresh();
+          await dice.roll(roll.dice, COLOR_META[roll.color].css, scaled(600));
+          if (session !== mySession) {
+            if (game) dice.setFace(game.dice, COLOR_META[currentPlayer(game).color].css);
+            return;
+          }
         }
-        handleEvents(evs, cur, next);
-        game = next;
-        renderGame();
-      } else {
-        const mvEv = evs.find((e) => e.type === 'move') as { type: 'move'; color: ColorKey; move: Move };
-        let after = next;
-        try {
-          after = applyMove(cur, mvEv.move).state;
-        } catch {
-          after = next;
-        }
-        if (!fast) {
-          gameBoard.clearChoices();
-          await gameBoard.animateMove(cur, mvEv.move);
-        }
-        handleEvents(evs, cur, after);
-        game = next;
-        renderGame();
+      } else if (move && !fast) {
+        gameBoard.clearChoices();
+        await gameBoard.animateMove(cur, move.move);
+        if (session !== mySession) return;
+      } else if (!evs.length && next.dice !== cur.dice) {
+        dice.setFace(next.dice, COLOR_META[currentPlayer(next).color].css);
       }
+      handleEvents(evs, cur, next);
+      game = next;
+      renderGame();
       if (next.phase === 'game-over') {
+        gameBoard.clearChoices();
         roomQueue = [];
         showRoomResult();
         break;
       }
     }
   } finally {
-    roomQueueRunning = false;
-    if (roomQueue.length) void drainRoomQueue();
-    else if (game && game.phase !== 'game-over') syncRoomTurn();
+    if (session === mySession) {
+      busy = false;
+      if (game && game.phase !== 'game-over') syncRoomTurn();
+    }
   }
 }
 
@@ -677,7 +660,7 @@ function syncRoomTurn(): void {
   if (!roomInfo || !game) return;
   const actor = currentPlayer(game);
   const mine = actor.kind === 'human' && actor.color === roomInfo.mySeat;
-  if (game.phase === 'await-move' && mine && !roomQueueRunning) {
+  if (game.phase === 'await-move' && mine && !busy) {
     gameBoard.showChoices(game, onPickChoice);
     if (game.legalMoves.length === 1) {
       const key = `${game.rollCount}:${game.turn}:${game.dice}:${game.phase}`;
@@ -685,7 +668,7 @@ function syncRoomTurn(): void {
         roomAutoKey = key;
         const mySession = session;
         window.setTimeout(() => {
-          if (mySession !== session || !roomInfo || !game) return;
+          if (mySession !== session || !roomInfo || !game || busy || roomAutoKey !== key) return;
           const cur = currentPlayer(game);
           if (game.phase === 'await-move' && game.legalMoves.length === 1 && cur.kind === 'human' && cur.color === roomInfo.mySeat) {
             gameBoard.clearChoices();
@@ -704,8 +687,9 @@ function sendRoomMove(mv: Move): void {
   if (!roomInfo || roomPending) return;
   roomPending = true;
   refresh();
+  const mySession = session;
   void lobby.action('move', { move: mv }).then((room) => {
-    if (!room) {
+    if (session === mySession && !room) {
       roomPending = false;
       syncRoomTurn();
     }
@@ -754,7 +738,7 @@ function showRoomResult(): void {
 }
 
 // ---------------------------------------------------------------- 启动
-const RULES_HTML = `<b>规则摘要</b>：每人 4 架飞机，先让 4 架全部刚好到达直道最后一格（带五角星回停机坪）者胜。掷 6 起飞停在门口三角门垫；落到本色格跳 4 格（直道门口不再跳）；落到航道入口沿航道直飞 12 格，只击落与归位直道交汇的条纹格上的敌机；直道必须刚好到达，多出原路回退；撞子按人数：m≤n 攻方胜、m=n+1 同归于尽、m≥n+2 攻方撞不过。`;
+const RULES_HTML = `<b>规则摘要</b>：每人 4 架飞机，先让 4 架全部刚好到达直道最后一格（带五角星回停机坪）者胜。掷 6 起飞到门口并可再投一次，也可在开局前开启 5 点起飞；落到本色格跳 4 格（直道门口不再跳）；走到航道入口若撞机则停下，否则直飞 12 格，飞过归位直道的条纹格时也会撞机；直道必须刚好到达，多出原路回退；撞机时守方不多于攻方，守方回停机坪；守方多 1 架，双方都回停机坪；守方多 2 架及以上，只有攻方回停机坪。`;
 
 async function boot(): Promise<void> {
   gameBoard = new BoardView();
@@ -807,7 +791,7 @@ async function boot(): Promise<void> {
       },
       {
         key: 'stack',
-        label: '多台飞机一起走（叠子编队）',
+        label: '多架飞机一起走（叠子编队）',
         desc: '默认关闭。开启后同色飞机在外圈或归位直道同一格相遇才能叠子，掷一次骰子整叠一起走；门垫起飞不能叠。',
         type: 'toggle',
       },
@@ -826,14 +810,15 @@ async function boot(): Promise<void> {
     lobby: () => lobby,
   };
 
-  await lobby.init();
-  await handleAutoStart();
+  const params = new URLSearchParams(location.search);
+  const auto = params.get('auto') === '1' && !params.has('control');
+  await lobby.init({ joinInvite: !auto });
+  if (auto && !lobby.room) await handleAutoStart();
 }
 
 /** 开发 / 分享 / 测试用：通过地址栏参数自动坐下、配电脑、开局，例如 ?auto=1&h=yellow&ai=hard,medium,easy&launch=six-only */
 async function handleAutoStart(): Promise<void> {
   const q = new URLSearchParams(location.search);
-  if (!q.has('auto') || lobby.room) return;
   const hRaw = q.get('h') ?? 'yellow';
   const allAi = hRaw === 'ai' || hRaw === 'all' || hRaw === 'none';
   const h = hRaw as ColorKey;
@@ -854,11 +839,17 @@ async function handleAutoStart(): Promise<void> {
       const r = await fetch(new URL('/api/tables?game=fly', location.origin));
       const j = (await r.json().catch(() => ({}))) as { tables?: { table: number; occupied: number }[] };
       const empty = (j.tables ?? []).find((t) => t.occupied === 0);
-      tableId = empty ? empty.table : 1;
+      if (!empty) {
+        lobby.setMsg('暂时没有空桌，请选择一桌加入或观战。');
+        return;
+      }
+      tableId = empty.table;
     }
-    await lobby.sit(tableId, allAi);
-    if (!lobby.room) return;
+    // 先入座取得房主资格，单纯观战不能添加电脑。
+    await lobby.sit(tableId, false);
+    if (!lobby.room?.isHost) return;
     if (allAi) {
+      if (!(await lobby.action('stand'))) return;
       let k = 0;
       for (const c of CLOCKWISE) {
         await lobby.action('set-ai', { seat: c, difficulty: levels[k % levels.length] ?? 'medium' });

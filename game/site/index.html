@@ -52,12 +52,10 @@
     width: 30px;
     height: 30px;
     border-radius: 10px;
-    display: grid;
-    place-items: center;
-    background: linear-gradient(160deg, #57c1f5, #1f8ed6);
+    display: block;
     box-shadow: 0 6px 16px rgba(31, 142, 214, 0.35);
   }
-  .brand-mark svg { width: 18px; height: 18px; display: block; }
+
   .topbar-link {
     font-size: 13px;
     color: var(--ink-soft);
@@ -95,11 +93,11 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 18px;
   }
-  @media (max-width: 1040px) {
-    .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 870px) {
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   .card {
     position: relative;
@@ -213,14 +211,14 @@
   .card:hover .card-go .arrow { transform: translateX(4px); }
 
   /* —— 卡片插画动画 —— */
-  .fly-plane { animation: flyBob 2.8s ease-in-out infinite; transform-origin: center; }
+  .fly-plane { transform-box: fill-box; animation: flyBob 2.8s ease-in-out infinite; transform-origin: center; }
   @keyframes flyBob {
     0%, 100% { transform: translate(0, 0) rotate(-6deg); }
     50% { transform: translate(4px, -5px) rotate(-2deg); }
   }
   .fly-dash { stroke-dasharray: 6 7; animation: dashMove 1.6s linear infinite; }
   @keyframes dashMove { to { stroke-dashoffset: -26; } }
-  .go-stone-drop { animation: stoneDrop 3.2s ease-in-out infinite; }
+  .go-stone-drop { transform-box: fill-box; transform-origin: center; animation: stoneDrop 3.2s ease-in-out infinite; }
   @keyframes stoneDrop {
     0%, 62%, 100% { opacity: 0; transform: translateY(-10px) scale(0.9); }
     72%, 92% { opacity: 1; transform: translateY(0) scale(1); }
@@ -234,7 +232,6 @@
   @keyframes rvFlip {
     0%, 40%, 100% { transform: rotate(0deg); }
     52%, 88% { transform: rotate(180deg); }
-  }
   }
   .army-chip-1 { animation: armyBob 2.6s ease-in-out infinite; }
   .army-chip-2 { animation: armyBob 2.6s ease-in-out 0.5s infinite; }
@@ -395,7 +392,7 @@
   }
   footer a { color: #5b7387; text-decoration: none; border-bottom: 1px dashed rgba(91, 115, 135, 0.4); }
 
-  @media (max-width: 760px) {
+  @media (max-width: 600px) {
     .grid { grid-template-columns: 1fr; gap: 16px; }
     .card { padding: 18px; }
     .card-art { height: 96px; }
@@ -408,9 +405,7 @@
 <div class="wrap">
   <div class="topbar">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none"><path d="M3 14.5 21 6l-4.4 14-5-4.3L8 19l.3-4.9L3 14.5Z" fill="#fff"/></svg>
-      </span>
+      <img src="/favicon.svg" class="brand-mark" alt="" />
       FLY · HEBIN
     </div>
     <a class="topbar-link" href="https://hebin.me/" target="_blank" rel="noreferrer">博客 hebin.me ↗</a>
@@ -418,7 +413,7 @@
 
   <header class="hero">
     <h1>棋类游戏<em>大厅</em></h1>
-    <p>九个游戏，每个游戏 10 张桌子：进去选一张坐下，第一个坐下的人自动成为房主，可以添加电脑、改规则、设密码开局；把邀请链接发给朋友就能同桌对战，手机还能扫码当手柄。</p>
+    <p>选一款游戏，找张桌子坐下。可以加电脑陪练，也可以扫码邀请朋友一起玩。</p>
   </header>
 
   <main class="grid">
@@ -435,8 +430,10 @@
           <circle cx="188" cy="30" r="12" fill="#fff" opacity="0.75"/>
           <circle cx="212" cy="32" r="11" fill="#fff" opacity="0.75"/>
           <path class="fly-dash" d="M20 92 C 74 88, 96 62, 150 44" stroke="#1f8ed6" stroke-width="2.6" fill="none" stroke-linecap="round" opacity="0.55"/>
-          <g class="fly-plane" transform="translate(168 40)">
-            <path d="M0,-20 L4.2,-6 L21,1 L21,6 L4.2,4 L4.2,15 L9,17.6 L9,21 L0,19 L-9,21 L-9,17.6 L-4.2,15 L-4.2,4 L-21,6 L-21,1 L-4.2,-6 Z" fill="#1f8ed6"/>
+          <g transform="translate(168 40)">
+            <g class="fly-plane">
+              <path d="M0,-20 L4.2,-6 L21,1 L21,6 L4.2,4 L4.2,15 L9,17.6 L9,21 L0,19 L-9,21 L-9,17.6 L-4.2,15 L-4.2,4 L-21,6 L-21,1 L-4.2,-6 Z" fill="#1f8ed6"/>
+            </g>
           </g>
           <g transform="translate(44 88)">
             <rect x="-11" y="-11" width="22" height="22" rx="6" fill="#f5a61e"/>
@@ -453,7 +450,7 @@
         </svg>
       </div>
       <h2 class="card-name">飞行棋 <small>AEROPLANE</small></h2>
-      <p class="card-desc">掷骰起飞、跳格、航道直飞、撞机与叠子编队，还有三种随机天气。10 张桌子选一张坐下就是房主，扫码或发链接就能和朋友同桌，也能加 1–3 个电脑陪玩。</p>
+      <p class="card-desc">掷骰起飞、跳格、航道直飞、撞机与叠子编队，还有三种随机天气。先让四架飞机全部抵达终点就能获胜。</p>
       <ul class="card-tags">
         <li>10 张桌子 / 二维码</li><li>三档电脑</li><li>观战</li><li>天气系统</li>
       </ul>
@@ -490,7 +487,7 @@
         </svg>
       </div>
       <h2 class="card-name">五子棋 <small>GOMOKU</small></h2>
-      <p class="card-desc">15 路棋盘，黑先白后，横竖斜任意方向先连成五子者胜。电脑分低、中、高三档，也能两个人面对面轮流落子。</p>
+      <p class="card-desc">15 路棋盘，黑先白后，横竖斜任意方向先连成五子者胜。可开启黑方三三、四四和长连禁手。</p>
       <ul class="card-tags">
         <li>三档电脑</li><li>双人对弈</li><li>悔棋</li><li>最后一手标记</li>
       </ul>
@@ -546,13 +543,17 @@
           <g stroke="#57503c" stroke-width="2.4" opacity="0.55">
             <path d="M70 46H170M52 70H188"/>
           </g>
-          <g class="army-chip army-chip-1" transform="translate(88 46)">
-            <rect x="-17" y="-12" width="34" height="24" rx="6" fill="#b3261e"/>
-            <text x="0" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="sans-serif">司令</text>
+          <g transform="translate(88 46)">
+            <g class="army-chip army-chip-1">
+              <rect x="-17" y="-12" width="34" height="24" rx="6" fill="#b3261e"/>
+              <text x="0" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="sans-serif">司令</text>
+            </g>
           </g>
-          <g class="army-chip army-chip-2" transform="translate(140 70)">
-            <rect x="-17" y="-12" width="34" height="24" rx="6" fill="#1f2937"/>
-            <text x="0" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="sans-serif">军长</text>
+          <g transform="translate(140 70)">
+            <g class="army-chip army-chip-2">
+              <rect x="-17" y="-12" width="34" height="24" rx="6" fill="#1f2937"/>
+              <text x="0" y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="sans-serif">军长</text>
+            </g>
           </g>
           <g transform="translate(106 94)">
             <rect x="-17" y="-12" width="34" height="24" rx="6" fill="#8b6b3a"/>
@@ -616,17 +617,17 @@
             <rect x="104" y="14" width="32" height="20" rx="3"/>
             <rect x="104" y="82" width="32" height="20" rx="3"/>
             <rect x="56" y="48" width="32" height="20" rx="3"/>
-            <rect x="138" y="48" width="32" height="20" rx="3"/>
-            <rect x="90" y="40" width="46" height="36" rx="4"/>
+            <rect x="152" y="48" width="32" height="20" rx="3"/>
+            <rect x="97" y="40" width="46" height="36" rx="4"/>
           </g>
-          <g class="siguo-chip sg-n" transform="translate(120 24)"><rect x="-14" y="-9" width="28" height="18" rx="4" fill="#b3261e"/><text x="0" y="3" text-anchor="middle" font-size="9" font-weight="700" fill="#fff" font-family="sans-serif">北方</text></g>
+          <g class="siguo-chip sg-n" transform="translate(120 24)"><rect x="-14" y="-9" width="28" height="18" rx="4" fill="#7634ab"/><text x="0" y="3" text-anchor="middle" font-size="9" font-weight="700" fill="#fff" font-family="sans-serif">北方</text></g>
           <g class="siguo-chip sg-w" transform="translate(72 58)"><rect x="-14" y="-9" width="28" height="18" rx="4" fill="#1d4ed8"/><text x="0" y="3" text-anchor="middle" font-size="9" font-weight="700" fill="#fff" font-family="sans-serif">西方</text></g>
-          <g class="siguo-chip sg-e" transform="translate(154 58)"><rect x="-14" y="-9" width="28" height="18" rx="4" fill="#1d4ed8"/><text x="0" y="3" text-anchor="middle" font-size="9" font-weight="700" fill="#fff" font-family="sans-serif">东方</text></g>
+          <g class="siguo-chip sg-e" transform="translate(168 58)"><rect x="-14" y="-9" width="28" height="18" rx="4" fill="#188452"/><text x="0" y="3" text-anchor="middle" font-size="9" font-weight="700" fill="#fff" font-family="sans-serif">东方</text></g>
           <g class="siguo-chip sg-s" transform="translate(120 92)"><rect x="-14" y="-9" width="28" height="18" rx="4" fill="#b3261e"/><text x="0" y="3" text-anchor="middle" font-size="9" font-weight="700" fill="#fff" font-family="sans-serif">南方</text></g>
         </svg>
       </div>
       <h2 class="card-name">四国军棋 <small>FOUR KINGDOMS</small></h2>
-      <p class="card-desc">17×17 十字棋盘，四家各 25 子、两两联盟。你坐南方，与北方结盟对抗西方、东方，四暗规则，碰撞由系统判定。</p>
+      <p class="card-desc">四家各 25 子，南北对抗东西。暗中布阵，借助十字棋盘上的铁路与行营，和队友一起夺旗。</p>
       <ul class="card-tags">
         <li>四暗</li><li>2v2 联盟</li><li>三档电脑</li><li>铁路 / 行营</li>
       </ul>
@@ -655,7 +656,7 @@
         </svg>
       </div>
       <h2 class="card-name">三国军棋 <small>THREE KINGDOMS</small></h2>
-      <p class="card-desc">丫字形 120° 三向对称棋盘（四国少一国）：魏（下）、蜀（左上）、吴（右上）各据一块相同的 6×5 长方形阵区、三臂互成 120°，三方各 25 子各自为战。排兵布阵后沿铁道厮杀，军旗固定在大本营，扛走对方军旗或消灭其他势力一统天下。</p>
+      <p class="card-desc">魏、蜀、吴各领 25 枚棋子，在三向对称的棋盘上各自为战。沿铁路进攻，夺取对方军旗，守住自己的大本营。</p>
       <ul class="card-tags">
         <li>三方混战</li><li>三暗布阵</li><li>扛旗决胜</li><li>三档电脑</li>
       </ul>
@@ -672,11 +673,15 @@
             <path d="M60 50 q10 -6 22 0 q10 6 20 0"/>
             <path d="M142 62 q10 -6 22 0 q10 6 20 0"/>
           </g>
-          <g class="jungle-animal jg-1" transform="translate(92 82)">
-            <circle r="15" fill="#d9534a"/><text x="0" y="4" text-anchor="middle" font-size="13" font-weight="700" fill="#fff" font-family="sans-serif">象</text>
+          <g transform="translate(92 82)">
+            <g class="jungle-animal jg-1">
+              <circle r="15" fill="#d9534a"/><text x="0" y="4" text-anchor="middle" font-size="13" font-weight="700" fill="#fff" font-family="sans-serif">象</text>
+            </g>
           </g>
-          <g class="jungle-animal jg-2" transform="translate(150 30)">
-            <circle r="15" fill="#4f7fd6"/><text x="0" y="4" text-anchor="middle" font-size="13" font-weight="700" fill="#fff" font-family="sans-serif">鼠</text>
+          <g transform="translate(150 30)">
+            <g class="jungle-animal jg-2">
+              <circle r="15" fill="#4f7fd6"/><text x="0" y="4" text-anchor="middle" font-size="13" font-weight="700" fill="#fff" font-family="sans-serif">鼠</text>
+            </g>
           </g>
           <g opacity="0.85">
             <circle cx="60" cy="22" r="10" fill="#e7c98e"/><text x="60" y="26" text-anchor="middle" font-size="9" font-weight="700" fill="#8a5a1a" font-family="sans-serif">陷</text>
@@ -685,7 +690,7 @@
         </svg>
       </div>
       <h2 class="card-name">斗兽棋 <small>JUNGLE</small></h2>
-      <p class="card-desc">7×9 棋盘，象狮虎豹狼狗猫鼠各八只。大吃小、小鼠吃大象，狮虎跳河、老鼠下水，踏入对方兽穴即胜。</p>
+      <p class="card-desc">7×9 棋盘，双方各有八只动物。大吃小、小鼠吃大象，狮虎跳河、老鼠下水，踏入对方兽穴即胜。</p>
       <ul class="card-tags">
         <li>三档电脑</li><li>双人对弈</li><li>陷阱 / 河流</li><li>鼠吃象</li>
       </ul>
@@ -718,7 +723,7 @@
       <h2 class="card-name">井字棋 <small>TIC-TAC-TOE</small></h2>
       <p class="card-desc">3×3 棋盘，X 先 O 后，先连成三子者胜。两分钟学会，高级电脑用完整搜索，理论上无法被击败。</p>
       <ul class="card-tags">
-        <li>三档电脑</li><li>双人对弈</li><li>计分板</li><li>秒开一局</li>
+        <li>三档电脑</li><li>双人对弈</li><li>三子连线</li><li>观战</li>
       </ul>
       <span class="card-go">三子连线 <span class="arrow">→</span></span>
     </a>
@@ -735,7 +740,7 @@
   </section>
 
   <footer>
-    纯前端小游戏 · 无需注册 · <a href="https://hebin.me/" target="_blank" rel="noreferrer">hebin.me</a>
+    多人在线棋类游戏 · 无需注册 · <a href="https://hebin.me/" target="_blank" rel="noreferrer">hebin.me</a>
   </footer>
 </div>
 <script>
@@ -769,7 +774,7 @@
           ? '<span class="room-status live">对局中</span>'
           : '<span class="room-status">等待中</span>';
         var lock = t.hasPassword ? '<span class="room-lock" title="需要密码">🔒</span>' : '';
-        var label = t.started ? '观战' : '坐下';
+        var label = t.started || t.occupied >= t.capacity ? '观战' : '坐下';
         return (
           '<div class="rooms-row">' +
           '<span class="room-game ' + g.cls + '">' + g.name + '</span>' +

@@ -1055,4 +1055,47 @@ test('开启叠子后：归位直道同一格也能叠子编队一起走，并�
   assert.equal(r.state.legalMoves.length, 2);
 });
 
+test('走法必须与掷骰时的完整结算一致，包括终点、撞机和起飞', () => {
+  const st = twoPlayers();
+  place(st, 'blue', 0, 3);
+  place(st, 'red', 0, 12);
+  const next = rollDice(st, fixed(6)).state;
+  const advance = next.legalMoves.find(m => m.kind === 'advance')!;
+  const launch = next.legalMoves.find(m => m.kind === 'launch')!;
+  assert.throws(() => applyMove(next, { ...advance, finished: true }), /非法/);
+  for (const mv of [launch, advance]) {
+    assert.throws(() => applyMove(next, { ...mv, captured: [{ color: 'red', planeId: 0, pos: 12 }] }), /非法/);
+    assert.throws(() => applyMove(next, { ...mv, planeId: 3 }), /非法/);
+    const after = applyMove(next, JSON.parse(JSON.stringify(mv))).state;
+    assert.equal(after.players[1].planes[0].pos, 12);
+  }
+});
+
+test('跳到航道入口时撞不过守方，止于入口，不再飞到出口', () => {
+  const st = twoPlayers(RULES_STACK);
+  place(st, 'blue', 0, 11);
+  const entrance = posOfCell('red', cellOfPos('blue', RUNWAY_START_POS));
+  for (const id of [0, 1, 2]) place(st, 'red', id, entrance);
+  const next = rollDice(st, fixed(3)).state;
+  const mv = next.legalMoves[0];
+  assert.equal(mv.selfLost, true);
+  assert.equal(mv.runway, false);
+  assert.equal(mv.finalPos, RUNWAY_START_POS);
+  assert.deepEqual(movePath(mv), [12, 13, 14, RUNWAY_START_POS]);
+  assert.equal(applyMove(next, mv).state.players[0].planes[0].status, 'hangar');
+});
+
+test('高级电脑能预判对手走航道，在直道上避开交汇格', () => {
+  const st = twoPlayers();
+  st.players[0].kind = 'ai';
+  st.players[0].difficulty = 'hard';
+  place(st, 'blue', 0, LANE_JUMP_POS - 1);
+  place(st, 'blue', 1, LANE_JUMP_POS - 2);
+  place(st, 'red', 0, RUNWAY_START_POS - 1);
+  const next = rollDice(st, fixed(1)).state;
+  const copy = structuredClone(next);
+  assert.equal(chooseMove(next, fixed(1)).planeId, 1);
+  assert.deepEqual(next, copy);
+});
+
 console.log(`\n全部通过：${passed} 项`);

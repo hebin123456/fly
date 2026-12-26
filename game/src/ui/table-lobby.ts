@@ -1,5 +1,5 @@
 /**
- * 通用桌子大厅（全部 8 个游戏共用）：
+ * 通用桌子大厅（全部 9 个游戏共用）：
  *   进入游戏 → 10 张桌子 → 选一张坐下（第一个坐下的人自动成为房主）→ 房主加电脑 / 改规则 / 设密码 / 开始游戏。
  * 通过 /api/tables* 与 SSE 同步；服务端只负责桌子与座位，auth 游戏（飞行棋/五子棋/黑白棋）
  * 的走法由服务端权威判定，其余游戏的走法通过 publish / intent 由房主客户端中继。
@@ -54,6 +54,7 @@ export interface TableRoom {
   game: string;
   table: number;
   version: number;
+  publishSeq?: number;
   isHost: boolean;
   isController?: boolean;
   controllerSeat?: string | null;
@@ -139,7 +140,9 @@ export class TableLobby {
   private homeTimer: number | null = null;
   private tables: TableSummary[] = [];
   private aiDiff: Record<string, string> = {};
-  private pendingPass: { tableId: number; error: string } | null = null;
+  private publishSeq = 0;
+  private joining = false;
+  private pendingPass: { tableId: number; watch: boolean; autoWatch: boolean; error: string } | null = null;
   private passDraft = '';
   private qrCache: { code: number; html: string } | null = null;
   // —— 手机手柄 ——
@@ -157,6 +160,11 @@ export class TableLobby {
 
   constructor(opts: LobbyOpts) {
     this.opts = opts;
+    // 进入浏览器后退缓存的旧页面也会占用同源 SSE 连接，导致切换几款游戏后请求排队。
+    window.addEventListener('pagehide', () => this.closeEs());
+    window.addEventListener('pageshow', (ev) => {
+      if (ev.persisted && this.token) location.reload();
+    });
     this.opts.root.classList.add('tbl');
     if (opts.accent) this.opts.root.style.setProperty('--tbl-accent', opts.accent);
     this.opts.root.addEventListener('click', (ev) => void this.onClick(ev));
@@ -249,7 +257,7 @@ export class TableLobby {
   }
 
   // ------------------------------------------------------------ 初始化 / 自动续座
-  async init(): Promise<void> {
+  async init({ joinInvite = true } = {}): Promise<void> {
     const q = new URLSearchParams(location.search);
     const qt = Number(q.get('table'));
     // ① 手机扫码配对：?control=CODE&table=N → 直接成为该座位的手柄
@@ -263,31 +271,21 @@ export class TableLobby {
     }
     // ② 刷新 / 恢复原会话（普通玩家或手机手柄）
     const saved = this.readSession();
-    if (saved) {
+    if (saved && (!(Number.isInteger(qt) && qt >= 1 && qt <= 10) || saved.table === qt)) {
       const room = await this.tryResume(saved.table, saved.token);
       if (room) return;
-      this.clearSession();
     }
     this.renderHome();
     // ③ 邀请链接 ?table=N：自动坐下（坐满 / 已开局则观战）
-    if (Number.isInteger(qt) && qt >= 1 && qt <= 10) {
-      await this.sit(qt, false);
-      if (this.tableId == null) await this.sit(qt, true);
-      if (this.tableId != null) {
-        try {
-          const u = new URL(location.href);
-          u.searchParams.delete('table');
-          history.replaceState(null, '', u.toString());
-        } catch {
-          /* ignore */
-        }
-      }
+    if (joinInvite && Number.isInteger(qt) && qt >= 1 && qt <= 10) {
+      await this.sit(qt, false, true);
     }
   }
 
   private async tryResume(table: number, token: string): Promise<TableRoom | null> {
     try {
       const r = await fetch(apiUrl(`api/tables/${this.opts.game}/${table}/state?token=${encodeURIComponent(token)}`));
+      if (r.status === 401) this.clearSession();
       if (!r.ok) return null;
       const j = (await r.json()) as { room?: TableRoom };
       if (!j.room) return null;
@@ -299,14 +297,9 @@ export class TableLobby {
   }
 
   // ------------------------------------------------------------ 手机手柄：配对与控制器会话
-  /** 对外可扫码地址：HTTPS / 本机沿用当前地址；局域网 HTTP 用线上 HTTPS 地址（手机传感器需要 HTTPS） */
+  /** 局域网桌子也必须连接同一服务器，不能把私有配对码带到另一个站点。 */
   private publicOrigin(serverOrigin?: string): string {
-    if (serverOrigin) return serverOrigin;
-    if (location.protocol === 'https:') return location.origin;
-    const h = location.hostname;
-    if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]') return location.origin;
-    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return 'https://fly.hebin.me';
-    return location.origin;
+    return serverOrigin || location.origin;
   }
 
   private async claimControl(code: string, tableId: number): Promise<boolean> {
@@ -758,46 +751,58 @@ export class TableLobby {
   }
 
   // ------------------------------------------------------------ 坐下 / 观战 / 恢复
-  async sit(tableId: number, watch: boolean): Promise<void> {
+  async sit(tableId: number, watch: boolean, autoWatch = false): Promise<void> {
+    if (this.joining || this.room) return;
+    this.joining = true;
     this.setMsg('');
-    const password = this.pendingPass?.tableId === tableId ? this.passDraft : '';
+    const password = this.pendingPass?.tableId === tableId ? this.passDraft.trim() : '';
     try {
-      const r = await fetch(apiUrl(`api/tables/${this.opts.game}/${tableId}/sit`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: this.playerName(), mode: watch ? 'watch' : 'sit', password, fast: false }),
-      });
-      const j = (await r.json().catch(() => ({}))) as { token?: string; room?: TableRoom; error?: string; needPassword?: boolean; full?: boolean; started?: boolean };
-      if (!r.ok || !j.token || !j.room) {
+      for (;;) {
+        const r = await fetch(apiUrl(`api/tables/${this.opts.game}/${tableId}/sit`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: this.playerName(), mode: watch ? 'watch' : 'sit', password }),
+        });
+        const j = (await r.json().catch(() => ({}))) as {
+          token?: string; room?: TableRoom; error?: string; needPassword?: boolean; full?: boolean; started?: boolean;
+        };
+        if (autoWatch && !watch && (j.full || j.started)) {
+          watch = true;
+          continue;
+        }
+        this.passDraft = '';
         if (j.needPassword) {
-          this.pendingPass = { tableId, error: password ? j.error || '密码错误' : '' };
-          this.passDraft = '';
+          this.pendingPass = { tableId, watch, autoWatch, error: password ? j.error || '密码错误' : '' };
           this.renderHome();
           return;
         }
-        if ((j.full || j.started) && !watch) {
-          this.setMsg(j.error || '这桌已经坐满了，可以观战', 'err');
+        this.pendingPass = null;
+        if (!r.ok || !j.token || !j.room) {
+          this.setMsg(j.error || '进入桌子失败', 'err');
+          this.renderHome();
           return;
         }
-        this.pendingPass = null;
-        this.setMsg(j.error || '进入桌子失败', 'err');
-        this.renderHome();
+        this.attach(tableId, j.token, j.room);
         return;
       }
-      this.pendingPass = null;
-      this.passDraft = '';
-      this.attach(tableId, j.token, j.room);
     } catch {
       this.setMsg('无法连接服务器，请检查网络后重试', 'err');
-      this.renderHome();
+    } finally {
+      this.joining = false;
     }
   }
 
   private attach(tableId: number, token: string, room: TableRoom): void {
     this.stopHomeTimer();
     this.closeEs();
+    const url = new URL(location.href);
+    if (url.searchParams.has('table')) {
+      url.searchParams.delete('table');
+      history.replaceState(null, '', url);
+    }
     this.tableId = tableId;
     this.token = token;
+    this.publishSeq = room.publishSeq ?? 0;
     this.room = room;
     this.controllerMode = !!room.isController;
     this.msg = '';
@@ -814,35 +819,10 @@ export class TableLobby {
 
   private async submitPass(): Promise<void> {
     if (!this.pendingPass) return;
-    const tableId = this.pendingPass.tableId;
-    const inp = this.opts.root.querySelector('#tbl-pass-input') as HTMLInputElement | null;
-    const password = inp?.value ?? this.passDraft;
-    this.passDraft = password;
-    try {
-      const r = await fetch(apiUrl(`api/tables/${this.opts.game}/${tableId}/sit`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: this.playerName(), mode: 'sit', password }),
-      });
-      const j = (await r.json().catch(() => ({}))) as { token?: string; room?: TableRoom; error?: string; needPassword?: boolean };
-      if (!r.ok || !j.token || !j.room) {
-        if (j.needPassword) {
-          this.pendingPass = { tableId, error: j.error || '密码错误' };
-          this.passDraft = '';
-          this.renderHome();
-          return;
-        }
-        this.pendingPass = null;
-        this.setMsg(j.error || '进入桌子失败', 'err');
-        this.renderHome();
-        return;
-      }
-      this.pendingPass = null;
-      this.passDraft = '';
-      this.attach(tableId, j.token, j.room);
-    } catch {
-      this.setMsg('无法连接服务器', 'err');
-    }
+    const { tableId, watch, autoWatch } = this.pendingPass;
+    const input = this.opts.root.querySelector<HTMLInputElement>('#tbl-pass-input');
+    this.passDraft = input?.value ?? this.passDraft;
+    await this.sit(tableId, watch, autoWatch);
   }
 
   // ------------------------------------------------------------ SSE
@@ -855,6 +835,7 @@ export class TableLobby {
     const es = new EventSource(apiUrl(`api/tables/${this.opts.game}/${this.tableId}/events?token=${encodeURIComponent(this.token)}`));
     this.es = es;
     es.onmessage = (ev) => {
+      if (es !== this.es) return;
       try {
         const data = JSON.parse(ev.data) as { events?: TableEvent[]; room?: TableRoom | null };
         const events = data.events ?? [];
@@ -870,7 +851,22 @@ export class TableLobby {
     es.onopen = () => {
       if (this.msgKind === 'err') this.setMsg('');
     };
-    es.onerror = () => this.setMsg('连接中断，正在自动重连…', 'err');
+    es.onerror = () => {
+      if (es !== this.es) return;
+      this.setMsg('连接中断，正在自动重连…', 'err');
+      // 刷新会在 pagehide 前触发 CLOSED，不能据此清除续座凭据。
+      // EventSource 遇到非 200 响应不会自动重连，确认凭据失效后才退出。
+      if (es.readyState === EventSource.CLOSED) {
+        window.setTimeout(async () => {
+          if (es !== this.es || !this.token) return;
+          const url = apiUrl(`api/tables/${this.opts.game}/${this.tableId}/state?token=${encodeURIComponent(this.token)}`);
+          const response = await fetch(url).catch(() => null);
+          if (es !== this.es) return;
+          if (response?.status === 401) this.handleClosed('会话已失效，请重新入座');
+          else this.connectEs();
+        }, 1500);
+      }
+    };
   }
 
   private applyRoom(room: TableRoom, events: TableEvent[]): void {
@@ -919,13 +915,18 @@ export class TableLobby {
   // ------------------------------------------------------------ 动作
   async action(name: string, payload: Record<string, unknown> = {}): Promise<TableRoom | null> {
     if (!this.token || this.tableId == null) return null;
+    const token = this.token;
+    const startedAt = this.room?.startedAt;
+    const publishSeq = name === 'publish' ? ++this.publishSeq : undefined;
     try {
       const r = await fetch(apiUrl(`api/tables/${this.opts.game}/${this.tableId}/action`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: this.token, action: name, ...payload }),
+        body: JSON.stringify({ token, action: name, startedAt, publishSeq, ...payload }),
       });
       const j = (await r.json().catch(() => ({}))) as { room?: TableRoom; error?: string };
+      if (this.token !== token || !this.room) return null;
+      if (j.room && j.room.version < this.room.version) return this.room;
       if (!r.ok || !j.room) {
         this.setMsg(j.error || '操作失败', 'err');
         return null;
@@ -1117,7 +1118,8 @@ export class TableLobby {
     const activeKeys = Object.keys(room.seats ?? {});
     const cap = activeKeys.length;
     const occupied = activeKeys.filter((k) => room.seats[k]).length;
-    const need = Math.max(0, this.opts.minPlayers - occupied);
+    const required = this.opts.game === 'checkers' ? cap : this.opts.minPlayers;
+    const need = Math.max(0, required - occupied);
     const canStart = room.isHost && need === 0;
     const role = `${room.isHost ? '👑 房主' : '玩家'}${room.mySeat ? ` · 坐在 ${esc(this.seatLabel(room.mySeat))}` : ' · 观战中'} · 在线 ${room.online}`;
     const link = this.inviteLink();
@@ -1134,7 +1136,7 @@ export class TableLobby {
       qrHtml = '';
     }
     const passLine = room.hasPassword
-      ? `桌子密码：已设置 🔒 <button type="button" class="tbl-btn small ghost" id="tbl-clear-pass">清除密码</button>`
+      ? `桌子密码：已设置 🔒 ${room.isHost ? '<button type="button" class="tbl-btn small ghost" id="tbl-clear-pass">清除密码</button>' : ''}`
       : '桌子密码：未设置（任何人可打开链接坐下）';
     const passEdit = room.isHost
       ? `<form id="tbl-save-pass-form" class="tbl-pass-form" data-tbl-pass-save="1">

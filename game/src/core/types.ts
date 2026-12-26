@@ -17,7 +17,7 @@ export interface RuleConfig {
   launch: LaunchRule;
   /** 启用哪些天气（默认全关） */
   weathers?: WeatherKey[];
-  /** 多台同色飞机在外圈同格可叠子编队一起走（默认关） */
+  /** 多架同色飞机在外圈或归位直道同格可叠子编队一起走（默认关） */
   stack?: boolean;
 }
 
@@ -64,7 +64,7 @@ export interface PlayerState {
 export interface CaptureInfo {
   color: ColorKey;
   planeId: number;
-  /** 被撞时所在的外圈路线位置（1..50） */
+  /** 被撞时所在的外圈路线位置（1..50）或归位直道交汇格（53） */
   pos: number;
 }
 
@@ -72,8 +72,8 @@ export interface Move {
   /** 本次一起移动的第一架飞机（编队时等于 planeIds[0]） */
   planeId: number;
   /**
-   * 本次一起移动的全部飞机：同色飞机在外圈同一格上会编队（叠子），掷一次骰子整队一起走；
-   * 门垫（起飞）、归位直道仍是单架移动，planeIds 只有 1 项。
+   * 本次一起移动的全部飞机：叠子开启时，同色飞机在外圈或归位直道同一格上编队，掷一次骰子整队一起走；
+   * 门垫（起飞）仍是单架移动，planeIds 只有 1 项。
    */
   planeIds: number[];
   kind: 'launch' | 'advance';

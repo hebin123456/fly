@@ -139,7 +139,7 @@
           <div class="info-row"><span>已走步数</span><b id="info-moves">0</b></div>
         </div>
         <div class="ck-card rules">
-          <b>规则</b>：每方 10 枚棋子占据六角星的一个角，目标是把自己的 10 枚棋子全部移进正对面的角，先占满者胜。房主可在开局前选 <b>2 人 / 3 人 / 6 人</b>：2 人执上方与下方对角；3 人各占相隔 120° 的三个角；6 人六角各据一方，其余空角是各自的目标。<br />
+          <b>规则</b>：每方 10 枚棋子占据六角星的一个角，目标是把自己的 10 枚棋子全部移进正对面的角，先占满者胜。房主可在开局前选 <b>2 人 / 3 人 / 6 人</b>：2 人执上方与下方对角；3 人各占相隔 120° 的三个角；6 人六角各据一方，正对面的角是各自的目标。<br />
           <b>走法</b>：每回合移动一枚棋子——走到相邻空格（一步），或者跳过相邻的一枚棋子落到紧挨着的空格；连续跳跃可以一次连跳多步，落到任意可达的空格。<br />
           <b>操作</b>：点自己的棋子选中，再点绿色/金色落点移动；金色为跳跃落点。
         </div>
@@ -316,6 +316,8 @@ function applyResign(seat) {
   if (!st.resigned) st.resigned = [];
   if (st.resigned.includes(seat)) return false;
   st.resigned.push(seat);
+  st.lastMove = null;
+  cancelAnim();
   for (const k of Object.keys(st.board)) if (st.board[k] === seat) delete st.board[k];
   selected = null;
   dests = new Map();
@@ -331,6 +333,7 @@ function applyResign(seat) {
 /** 先手座位：默认玩家（房主）先手；rules.first==='ai' 时顺时针找下一位电脑座位先手（仍保持顺时针轮转） */
 function firstSeatFor(list) {
   const seats = roomRef?.seats || {};
+  if (list.every((c) => seats[c]?.kind === 'human')) return list[0];
   const me = mySeat && list.includes(mySeat) ? mySeat : list.find((c) => seats[c]?.kind === 'human') || list[0];
   if (roomRef?.rules?.first === 'ai') {
     const start = list.indexOf(me);
@@ -357,7 +360,7 @@ function pieceKeys(color) {
 function legalDests(fromKey) {
   const out = new Map();
   const cell = cellByKey.get(fromKey);
-  if (!cell) return out;
+  if (!cell || !st?.board[fromKey]) return out;
   for (const n of cell.neighbors) if (st.board[n] === undefined) out.set(n, 'step');
   const seen = new Set([fromKey]);
   const queue = [fromKey];
@@ -392,8 +395,11 @@ function checkWinner() {
 }
 
 function applyMove(from, to) {
+  if (!st || st.winner || st.board[from] !== st.turn || !legalDests(from).has(to)) return false;
   const color = st.board[from];
-  if (!color) return false;
+  selected = null;
+  dests = new Map();
+  msg = '';
   delete st.board[from];
   st.board[to] = color;
   st.moveCount += 1;
@@ -421,9 +427,12 @@ function scoreMove(color, mv) {
   const dist = distByColor[color];
   if (!target || !dist) return 0;
   let s = ((dist.get(mv.from) || 0) - (dist.get(mv.to) || 0)) * 10;
-  if (mv.type === 'jump') s += 3;
+  // 适时撤出留在出发营的棋子，避免最后一枚被对方进营的棋子围死。
+  const home = ARM_SET[COLOR_ARM[color]];
+  if (home.has(mv.from) && s > 0) s += 30;
+  if (mv.type === 'jump' && s > 0) s += 3;
   if (target.has(mv.to)) s += 7;
-  if (target.has(mv.from)) s -= 5;
+  if (target.has(mv.from)) s -= 9;
   return s;
 }
 
@@ -446,13 +455,19 @@ function distToSet(targetKeys) {
   }
   return dist;
 }
+// 到目标尖角的距离能区分已进营棋子的深浅，优先腾出入口，避免在营内反复横跳。
 const distByColor = Object.fromEntries(
-  ARM_COLOR.map((color) => [color, distToSet(ARM_HOME[TARGET_ARM[color]])]),
+  ARM_COLOR.map((color) => [color, distToSet([ARM_HOME[TARGET_ARM[color]][0]])]),
 );
 
 function aiChoose(color, difficulty) {
   const moves = allMovesFor(color);
   if (!moves.length) return null;
+  if (progressOf(color) === 9) {
+    const target = TARGET_SET_BY_COLOR[color];
+    const win = moves.find((m) => !target.has(m.from) && target.has(m.to));
+    if (win) return win;
+  }
   if (difficulty === 'easy') {
     if (Math.random() < 0.6) return moves[Math.floor(Math.random() * moves.length)];
     const scored = moves.map((m) => ({ m, s: scoreMove(color, m) })).sort((a, b) => b.s - a.s);
@@ -484,21 +499,17 @@ function onIntent(seat, intent) {
   if (st.winner) return;
   if (intent.type === 'resign') {
     if (applyResign(seat)) {
-      clearTurnTimer();
-      clearTimeout(aiTimer);
       publish();
       render();
+      maybeAi();
+      scheduleTurnTimer();
     }
     return;
   }
   if (st.turn !== seat) return;
   if (intent.type !== 'move') return;
-  const from = Number(intent.from);
-  const to = Number(intent.to);
-  if (st.board[from] !== seat) return;
-  if (!legalDests(from).has(to)) return;
-  selected = null;
-  dests = new Map();
+  const { from, to } = intent;
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return;
   const prevBoard = { ...st.board };
   const color = prevBoard[from];
   if (!applyMove(from, to)) return;
@@ -528,7 +539,7 @@ function clearTurnTimer() {
   turnKey = '';
 }
 function scheduleTurnTimer() {
-  if (!isHost || !st || st.winner) {
+  if (!isHost || !st || st.winner || anim) {
     clearTurnTimer();
     return;
   }
@@ -557,10 +568,7 @@ function hostTimeoutMove(seat) {
   if (!isHost || !st || st.winner || st.turn !== seat || anim) return;
   const mv = aiChoose(seat, 'medium');
   if (!mv) {
-    st.turn = nextTurnAfter(st, seat);
-    publish();
-    render();
-    scheduleTurnTimer();
+    skipBlockedSeat(seat);
     return;
   }
   const prevBoard = { ...st.board };
@@ -571,6 +579,17 @@ function hostTimeoutMove(seat) {
     maybeAi();
     scheduleTurnTimer();
   });
+}
+
+function skipBlockedSeat(seat) {
+  st.lastMove = null;
+  st.turn = nextTurnAfter(st, seat);
+  selected = null;
+  dests = new Map();
+  publish();
+  render();
+  maybeAi();
+  scheduleTurnTimer();
 }
 
 function maybeAi() {
@@ -586,12 +605,7 @@ function maybeAi() {
     if (st.turn !== seat || !seatAutoControlled(seat)) return;
     const mv = aiChoose(seat, roomRef?.seats?.[seat]?.difficulty || 'medium');
     if (!mv) {
-      const list = playersOf(st);
-      if (list.length === 2) st.winner = list.find((c) => c !== seat) || null;
-      else st.turn = nextTurnAfter(st, seat);
-      publish();
-      render();
-      scheduleTurnTimer();
+      skipBlockedSeat(seat);
       return;
     }
     const prevBoard = { ...st.board };
@@ -608,6 +622,11 @@ function maybeAi() {
 // ---------------------------------------------------------------- 大厅回调
 function onLobbyRoom(room, events) {
   const wasStarted = !!roomRef?.started;
+  if (resignArmed && roomRef?.startedAt !== room.startedAt) {
+    clearTimeout(resignTimer);
+    resignArmed = false;
+    btnResign.textContent = '认输';
+  }
   const prevSt = st;
   roomRef = room;
   isHost = room.isHost;
@@ -646,13 +665,15 @@ function onLobbyRoom(room, events) {
     // 客人：对比新旧状态，发现对方（或电脑）走子时播放同样的跳跃动画
     const prevBoard = prevSt && prevSt.board && !isNewGame ? { ...prevSt.board } : null;
     const prevCount = prevSt ? prevSt.moveCount : -1;
-    if (isNewGame) cancelAnim();
     myStartedAt = room.startedAt;
-    msg = '';
-    selected = null;
-    dests = new Map();
     st = room.state || null;
-    const mv = !isNewGame && st && st.lastMove && prevBoard && st.moveCount > prevCount ? st.lastMove : null;
+    if (isNewGame || !st || st.moveCount !== prevCount || st.turn !== mySeat) {
+      msg = '';
+      selected = null;
+      dests = new Map();
+    }
+    if (isNewGame || !st || st.moveCount !== prevCount) cancelAnim();
+    const mv = prevBoard && st?.moveCount === prevCount + 1 ? st.lastMove : null;
     if (mv) startMoveAnim(prevBoard, mv);
     else render();
   }
@@ -1234,7 +1255,8 @@ function render() {
 
 function renderSide() {
   statusEl.className = 'status-text';
-  if (btnResign) btnResign.classList.toggle('hidden', !st || !!st.winner || !mySeat);
+  btnAgain.classList.toggle('hidden', !isHost);
+  if (btnResign) btnResign.classList.toggle('hidden', !st || !!st.winner || !mySeat || st.resigned?.includes(mySeat));
   badgeEl.textContent = roomRef ? `第 ${roomRef.table} 桌 · ${mySeat ? '你执' + COLOR_NAME[mySeat] : '观战'}` : '跳棋';
   const list = st ? playersOf(st) : activeSeats();
   infoRows.innerHTML = list
@@ -1256,12 +1278,13 @@ function renderSide() {
   msgEl.textContent = msg;
   msgEl.classList.toggle('hidden', !msg);
   if (st.winner) {
+    const reason = progressOf(st.winner) === 10 ? '10 子全部到达' : '其他玩家均已认输';
     if (mySeat) {
       const win = st.winner === mySeat;
-      statusEl.textContent = win ? `你赢了！${COLOR_NAME[st.winner]} 10 子全部到达` : `${COLOR_NAME[st.winner]}获胜`;
+      statusEl.textContent = win ? `你赢了！${COLOR_NAME[st.winner]} ${reason}` : `${COLOR_NAME[st.winner]}获胜`;
       statusEl.classList.add(win ? 'win' : 'lose');
     } else {
-      statusEl.textContent = `${COLOR_NAME[st.winner]}获胜！10 子全部到达`;
+      statusEl.textContent = `${COLOR_NAME[st.winner]}获胜！${reason}`;
       statusEl.classList.add('win');
     }
     subEl.textContent = isHost ? '点「再来一局」继续，或离开桌子。' : '等待房主再来一局…';
@@ -1404,10 +1427,10 @@ btnResign?.addEventListener('click', () => {
   btnResign.textContent = '认输';
   if (isHost) {
     if (applyResign(mySeat)) {
-      clearTurnTimer();
-      clearTimeout(aiTimer);
       publish();
       render();
+      maybeAi();
+      scheduleTurnTimer();
     }
     return;
   }
@@ -1464,7 +1487,7 @@ const lobby = mountTableLobby({
     },
   ],
   rulesNote: '只有房主可以在开局前修改人数/先手；先把多出来的座位腾空才能减少人数。',
-  rulesHtml: `<b>规则</b>：每方 10 枚棋子占据六角星的一个角，目标是把自己的 10 枚棋子全部移进正对面的角，先占满者胜。2 人：红（下）↔ 蓝（上）；3 人：红（下）、黄（左上）、绿（右上），各自目标为对面的空角；6 人：六方各占一角（下红 / 左下橙 / 左上黄 / 上蓝 / 右上绿 / 右下紫）。行棋顺序一律按棋盘**顺时针**：2 人红→蓝；3 人红→黄→绿；6 人红→橙→黄→蓝→绿→紫。每回合可走一步到相邻空格，或跳过相邻的一枚棋子落到紧挨着的空格，连续跳跃可一次连跳多步。`,
+  rulesHtml: `<b>规则</b>：每方 10 枚棋子占据六角星的一个角，目标是把自己的 10 枚棋子全部移进正对面的角，先占满者胜。2 人：红（下）↔ 蓝（上）；3 人：红（下）、黄（左上）、绿（右上），各自目标为对面的空角；6 人：六方各占一角（下红 / 左下橙 / 左上黄 / 上蓝 / 右上绿 / 右下紫）。行棋顺序一律按棋盘<b>顺时针</b>：2 人红→蓝；3 人红→黄→绿；6 人红→橙→黄→蓝→绿→紫。每回合可走一步到相邻空格，或跳过相邻的一枚棋子落到紧挨着的空格，连续跳跃可一次连跳多步。`,
   onRoom: onLobbyRoom,
   onLeave,
 });
