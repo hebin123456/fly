@@ -158,7 +158,7 @@
   </div>
 
 <script type="module">
-import { mountTableLobby } from '../shared/tables.js';
+import { mountTableLobby, mountBoardDepth } from '../shared/tables.js';
 
 const LINES = [
   [0, 1, 2], [3, 4, 5], [6, 7, 8],
@@ -639,6 +639,7 @@ btnAgain.addEventListener('click', () => {
   void lobby.action('again');
 });
 
+mountBoardDepth('tictactoe', boardEl, badgeEl);
 const lobby = mountTableLobby({
   root: lobbyRoot,
   game: 'tictactoe',

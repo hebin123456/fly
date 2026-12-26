@@ -1342,3 +1342,6 @@ export function mountTableLobby(opts: LobbyOpts): TableLobby {
   const lobby = new TableLobby(opts);
   return lobby;
 }
+
+// 静态游戏通过同一个带哈希的入口加载公共棋盘工具。
+export { mountBoardDepth, boardPoint } from './board-depth';

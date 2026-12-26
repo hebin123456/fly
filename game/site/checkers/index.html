@@ -148,7 +148,7 @@
   </div>
 
 <script type="module">
-import { mountTableLobby } from '../shared/tables.js';
+import { mountTableLobby, mountBoardDepth, boardPoint } from '../shared/tables.js';
 
 const ROW_LEN = [1, 2, 3, 4, 13, 12, 11, 10, 9, 10, 11, 12, 13, 4, 3, 2, 1];
 const ROWS = ROW_LEN.length;
@@ -704,8 +704,7 @@ function onLeave() {
 
 // ---------------------------------------------------------------- 绘制（美化版）
 function geom() {
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(260, rect.width || 520);
+  const w = Math.max(260, canvas.clientWidth || 520);
   const h = (w / 13.9) * 15.76;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cw = Math.round(w * dpr);
@@ -903,6 +902,12 @@ function drawPeg(x, y, color, g, selectedFlag, opts) {
     ctx.stroke();
   }
 
+  // 弹珠不随倾斜的棋盘压扁。选中后球体抬起，阴影仍在孔位。
+  if (canvas.parentElement.classList.contains('board-depth')) {
+    ctx.translate(x, y - r * (selectedFlag ? 0.35 : 0.14));
+    ctx.scale(1, 1 / Math.cos(24 * Math.PI / 180));
+    ctx.translate(-x, -y);
+  }
   // 球体
   const rad = selectedFlag ? r * 1.06 : r;
   const grad = ctx.createRadialGradient(x - rad * 0.36, y - rad * 0.42, rad * 0.08, x + rad * 0.1, y + rad * 0.15, rad * 1.15);
@@ -1316,10 +1321,10 @@ function renderSide() {
 
 // ---------------------------------------------------------------- 交互
 function hitTest(ev) {
-  const rect = canvas.getBoundingClientRect();
   const g = geom();
-  const x = ev.clientX - rect.left;
-  const y = ev.clientY - rect.top;
+  // 事件相对画布的坐标已由浏览器反投影；再按实际绘图尺寸换算。
+  const x = ev.offsetX * g.w / canvas.clientWidth;
+  const y = ev.offsetY * g.h / canvas.clientHeight;
   let best = null;
   let bestD = Infinity;
   for (const cell of cells) {
@@ -1448,6 +1453,7 @@ btnAgain.addEventListener('click', () => {
   void lobby.action('again');
 });
 
+mountBoardDepth('checkers', canvas.parentElement, badgeEl, render);
 const lobby = mountTableLobby({
   root: lobbyRoot,
   game: 'checkers',
@@ -1505,10 +1511,9 @@ window.__checkers = {
   legal: (k) => [...legalDests(Number(k)).entries()],
   cellKeyAt: (r, c) => (c < ROW_LEN[r] ? key(r, c) : null),
   pixelOf: (k) => {
-    const rect = canvas.getBoundingClientRect();
     const g = geom();
     const [x, y] = px(Number(k), g);
-    return { x: rect.left + x, y: rect.top + y };
+    return boardPoint(canvas, x * canvas.clientWidth / g.w, y * canvas.clientHeight / g.h);
   },
   clickKey: (k) => clickAt(Number(k)),
   animating: () => !!anim,

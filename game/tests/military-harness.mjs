@@ -36,6 +36,7 @@ export function start(game, options = {}) {
     location: { hostname: 'example.test' }, window: { ...element(), matchMedia: element }, room,
     setTimeout(fn) { timers.add(fn); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
+    mountBoardDepth() {},
     mountTableLobby: () => ({
       init() {},
       action(type, data) {

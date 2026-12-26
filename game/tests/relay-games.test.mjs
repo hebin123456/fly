@@ -20,6 +20,7 @@ function game(name) {
     document: { getElementById: element, createElement: element },
     window: { addEventListener() {}, matchMedia: () => ({ matches: true }) },
     setTimeout: (fn) => fn, clearTimeout() {},
+    mountBoardDepth() {},
     mountTableLobby: () => ({
       init() {},
       async action(action, data) { actions.push({ action, ...data }); return {}; },

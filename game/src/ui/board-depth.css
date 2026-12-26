@@ -1,0 +1,90 @@
+.board-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 9px;
+  min-height: 32px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  color: var(--ink-soft);
+  background: white;
+  font: 800 13px/1 system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.board-view-toggle[aria-pressed=true] {
+  color: white;
+  background: linear-gradient(160deg, var(--accent), var(--accent-deep, var(--accent)));
+  box-shadow: inset 0 1px 0 #ffffff40, 0 2px 3px #15284126;
+}
+.board-view-toggle:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* 保持布局尺寸不变，视点对准棋盘中心。底板边缘随材质分层。 */
+div.board-depth {
+  --rim: #956035;
+  --base: #593523;
+  --tilt: 24deg;
+  --zoom: .95;
+  transform: perspective(clamp(1100px, 330vw, 2100px)) rotateX(var(--tilt)) scale(var(--zoom));
+  box-shadow: 0 1px 0 #ffffff60, 0 5px 0 var(--rim), 0 6px 0 #ffffff54,
+    0 10px 0 var(--base), 0 14px 10px -4px #271c1840, 0 24px 27px -12px #22191550;
+}
+.bg-reversi .board-depth, .jg-board-wrap.board-depth { --rim: #246748; --base: #123f31; }
+.ck-board-wrap.board-depth { --rim: #c6abd7; --base: #76538f; }
+.tt-board.board-depth {
+  --rim: #737ec9;
+  --base: #3b427e;
+  background: linear-gradient(145deg, #d4ddff, #a2afe7);
+  grid-template-rows: repeat(3, minmax(0,1fr));
+}
+.board-depth .tt-cell {
+  box-shadow: 0 4px 0 #8493cc, 0 6px 7px #20295947, inset 0 -2px 0 #e6ebff;
+  background: linear-gradient(#fff, #f3f5ff);
+}
+.board-depth .tt-cell.x { text-shadow: 0 1px 0 #c41c45, 0 3px 0 #901037, 0 6px 5px #98123640; }
+.board-depth .tt-cell.o { text-shadow: 0 1px 0 #174fc3, 0 3px 0 #103895, 0 6px 5px #174fc340; }
+.board-depth .tt-cell.last { background: #e3eaff; outline: 2px solid #657bea; outline-offset: -2px; }
+.board-depth .tt-cell.win { background: #dcfce7; outline: 2px solid #34d399; outline-offset: -2px; }
+
+/* 军棋的棋子密度较高，减小远端压缩，保留兵种文字、军旗光环和标记。 */
+:is(.sg-board,.army-board).board-depth {
+  --tilt: 16deg;
+  --zoom: .967;
+  --rim: #9b865c;
+  --base: #615239;
+  border-radius: 16px;
+  border-color: #a99672;
+  background: linear-gradient(150deg, #f8f3df, #e3d6ae);
+}
+.board-depth .piece {
+  text-shadow: 0 1px 1px #120d0b77;
+  translate: 0 -1px;
+}
+.board-depth .piece::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(165deg, #ffffff24, transparent 44%);
+  box-shadow: inset 0 1px 0 #ffffff82, inset 0 -1px 0 #130c102b,
+    0 2px 0 var(--edge, #463525), 0 3px 3px #17161570;
+}
+.board-depth :is(.red,.p-south,.p-shu) { --edge: #711916; }
+.board-depth :is(.p-west,.p-wei) { --edge: #172f71; }
+.board-depth :is(.p-east,.p-wu) { --edge: #105337; }
+.board-depth .p-north { --edge: #441984; }
+.board-depth .black { --edge: #141b29; }
+.army-board.board-depth .piece::after {
+  box-shadow: inset 0 2px 0 #ffffff66, inset 0 -1px 0 #130c102b,
+    0 4px 0 var(--edge, #463525), 0 6px 5px #17161566;
+}
+.board-depth :is(.selected,.deploy-sel) .piece {
+  translate: 0 -3px;
+  scale: 1.05;
+}
+@media (max-width: 600px) {
+  :is(.sg-board,.army-board).board-depth { --tilt: 12deg; --zoom: .975; }
+  .sg-board.board-depth .piece { translate: 0 0; }
+  div.board-depth { --zoom: .96; }
+}

@@ -453,7 +453,7 @@
 
 <script type="module">
 import { createMilitarySync, rememberMove, repeatPenalty } from '../shared/military.js';
-import { mountTableLobby } from '../shared/tables.js';
+import { mountTableLobby, mountBoardDepth } from '../shared/tables.js';
 
 const G = 17;
 // 丫字形（120° 三向对称）棋盘：魏（下）、蜀（左上）、吴（右上）三块相同的 6×5 长方形阵区，
@@ -2521,6 +2521,7 @@ replayPlay?.addEventListener('click', () => {
   }, 800);
 });
 
+mountBoardDepth('sanguo', boardEl, badgeEl);
 const lobby = mountTableLobby({
   root: lobbyRoot,
   game: 'sanguo',

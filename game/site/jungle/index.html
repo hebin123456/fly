@@ -137,7 +137,7 @@
   </div>
 
 <script type="module">
-import { mountTableLobby } from '../shared/tables.js';
+import { mountTableLobby, mountBoardDepth, boardPoint } from '../shared/tables.js';
 
 const COLS = 7, ROWS = 9;
 const RANK = { 象: 8, 狮: 7, 虎: 6, 豹: 5, 狼: 4, 狗: 3, 猫: 2, 鼠: 1 };
@@ -579,8 +579,7 @@ function onLeave() {
 
 // ---------------------------------------------------------------- 绘制
 function geom() {
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(210, rect.width || 420);
+  const w = Math.max(210, canvas.clientWidth || 420);
   const h = (w / COLS) * ROWS;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cw = Math.round(w * dpr);
@@ -974,6 +973,7 @@ function drawAnimalFace(rank, x, y, s) {
 
 function render() {
   const { w, h, cw, ch } = geom();
+  const depth = canvas.parentElement.classList.contains('board-depth');
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#f4ecd8';
   ctx.fillRect(0, 0, w, h);
@@ -993,6 +993,13 @@ function render() {
         g.addColorStop(1, '#5fb0e2');
         ctx.fillStyle = g;
         ctx.fillRect(x, y, cw, ch);
+        if (depth && !RIVERS.has(i - COLS)) {
+          const bank = ctx.createLinearGradient(x, y, x, y + ch * .18);
+          bank.addColorStop(0, '#16496099');
+          bank.addColorStop(1, '#16496000');
+          ctx.fillStyle = bank;
+          ctx.fillRect(x, y, cw, ch * .18);
+        }
         ctx.strokeStyle = 'rgba(255,255,255,0.35)';
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -1076,6 +1083,19 @@ function render() {
     ctx.ellipse(x + rad * 0.12, y + rad * 0.22, rad * 0.95, rad * 0.62, 0, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(60, 40, 10, 0.2)';
     ctx.fill();
+    ctx.save();
+    if (depth) {
+      const lift = selected === i ? .21 : .10;
+      ctx.translate(0, -rad * lift);
+      const edge = ctx.createLinearGradient(x - rad, y, x + rad, y);
+      edge.addColorStop(0, p.color === 'red' ? '#a22521' : '#264994');
+      edge.addColorStop(.32, p.color === 'red' ? '#e65845' : '#5785e2');
+      edge.addColorStop(1, p.color === 'red' ? '#711618' : '#102f72');
+      ctx.fillStyle = edge;
+      ctx.beginPath();
+      ctx.arc(x, y + rad * .18, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
     const grad = ctx.createRadialGradient(x - rad * 0.35, y - rad * 0.4, rad * 0.1, x, y, rad * 1.05);
     if (p.color === 'red') {
       grad.addColorStop(0, '#ffd9d2');
@@ -1099,6 +1119,7 @@ function render() {
     ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.clip();
     drawAnimalFace(p.rank, x, y, rad);
+    ctx.restore();
     ctx.restore();
     // 左上角战力角标：象8 > 狮7 > 虎6 > 豹5 > 狼4 > 狗3 > 猫2 > 鼠1
     ctx.save();
@@ -1178,10 +1199,11 @@ function renderSide() {
 
 // ---------------------------------------------------------------- 交互
 function hitTest(ev) {
-  const rect = canvas.getBoundingClientRect();
-  const { cw, ch } = geom();
-  const x = ev.clientX - rect.left;
-  const y = ev.clientY - rect.top;
+  const g = geom();
+  const { cw, ch } = g;
+  // 事件相对画布的坐标已由浏览器反投影；再按实际绘图尺寸换算。
+  const x = ev.offsetX * g.w / canvas.clientWidth;
+  const y = ev.offsetY * g.h / canvas.clientHeight;
   const c = Math.floor(x / cw);
   const r = Math.floor(y / ch);
   if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return -1;
@@ -1285,6 +1307,7 @@ btnAgain.addEventListener('click', () => {
   void lobby.action('again');
 });
 
+mountBoardDepth('jungle', canvas.parentElement, badgeEl, render);
 const lobby = mountTableLobby({
   root: lobbyRoot,
   game: 'jungle',
@@ -1323,10 +1346,8 @@ window.__jungle = {
   } : null),
   legal: (i) => movesFor(i),
   pixelOf: (i) => {
-    const rect = canvas.getBoundingClientRect();
-    const { cw, ch } = geom();
     const [r, c] = rc(i);
-    return { x: rect.left + c * cw + cw / 2, y: rect.top + r * ch + ch / 2 };
+    return boardPoint(canvas, (c + .5) * canvas.clientWidth / COLS, (r + .5) * canvas.clientHeight / ROWS);
   },
   clickCell: (i) => {
     if (!st || st.over || !mySeat || st.turn !== mySeat) return;

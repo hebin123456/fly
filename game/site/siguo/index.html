@@ -455,7 +455,7 @@
 
 <script type="module">
 import { createMilitarySync, rememberMove, repeatPenalty } from '../shared/military.js';
-import { mountTableLobby } from '../shared/tables.js';
+import { mountTableLobby, mountBoardDepth } from '../shared/tables.js';
 
 const G = 17;
 const SEATS = ['south', 'west', 'north', 'east'];
@@ -1637,14 +1637,14 @@ function drawRails(targetBoard = boardEl, targetSvg = railSvgEl) {
   sEl.setAttribute('viewBox', `0 0 ${W} ${H}`);
   sEl.innerHTML = '';
   const NS = 'http://www.w3.org/2000/svg';
-  const br = bEl.getBoundingClientRect();
+  // 先在棋盘局部坐标系内连接铁道，随后整个棋盘一起投影。
   const cellRect = new Map();
   const cellBox = new Map();
   for (const el of bEl.querySelectorAll('.cell')) {
     const i = Number(el.dataset.i);
-    const r = el.getBoundingClientRect();
-    cellRect.set(i, [r.left - br.left - bEl.clientLeft + r.width / 2, r.top - br.top - bEl.clientTop + r.height / 2]);
-    cellBox.set(i, [r.width, r.height, CAMPS.has(i)]);
+    const w = el.offsetWidth, h = el.offsetHeight;
+    cellRect.set(i, [el.offsetLeft + w / 2, el.offsetTop + h / 2]);
+    cellBox.set(i, [w, h, CAMPS.has(i)]);
   }
   if (!cellRect.size) return;
 
@@ -2430,6 +2430,7 @@ replayPlay?.addEventListener('click', () => {
   }, 800);
 });
 
+mountBoardDepth('siguo', boardEl, badgeEl);
 const lobby = mountTableLobby({
   root: lobbyRoot,
   game: 'siguo',

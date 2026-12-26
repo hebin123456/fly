@@ -9,6 +9,7 @@
  * 用法：node tests/lobby-e2e.mjs [截图目录]
  * 自己拉起 deploy/fly/server.mjs（DIST_DIR=game/dist，随机端口）。
  */
+import { boardPoint } from './board-point.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -260,6 +261,21 @@ try {
     }
     await page.click('#tbl-start');
 
+    if (g !== 'fly') {
+      const visible = await page.waitFor(g + ' 立体棋盘', "document.querySelector('.board-depth')?.offsetWidth > 0");
+      const toggled = await page.js(`(() => {
+        const board = document.querySelector('.board-depth');
+        const btn = document.querySelector('.board-view-toggle');
+        const tilted = () => getComputedStyle(board).transform.startsWith('matrix3d');
+        if (!board || !btn || !tilted()) return false;
+        btn.click();
+        const flat = !tilted() && btn.getAttribute('aria-pressed') === 'false' && localStorage.getItem('board-view-${g}') === 'flat';
+        btn.click();
+        return flat && tilted() && btn.getAttribute('aria-pressed') === 'true' && board.isConnected;
+      })()`);
+      check(g + ' 可在原棋盘切换立体和俯视，记住本机选择', !!visible && toggled === true, JSON.stringify(toggled));
+    }
+
     let ready = false;
     if (g === 'fly') {
       ready = await page.waitFor('飞行棋对局视图', `!document.getElementById('view-game').classList.contains('hidden') && !!window.__fxq.state()`, 15000);
@@ -273,14 +289,14 @@ try {
       ready = await page.waitFor(`${g} 棋盘`, `!!document.querySelector('#board-box canvas') && !!window.__bg.room()?.state`, 15000);
       check(`${g} 开局显示棋盘`, !!ready);
       if (g === 'gomoku') {
-        const pt = await page.js(`(() => { const box = document.querySelector('#board-box').getBoundingClientRect(); const side = box.width; const pad = side * 0.056; const cell = (side - pad * 2) / 14; return { x: box.left + pad + 7 * cell, y: box.top + pad + 7 * cell }; })()`);
+        const pt = await boardPoint(page, 7, 7);
         await page.mouse(pt.x, pt.y);
         const placed = await page.waitFor('五子棋落子+电脑应手', `window.__bg.room()?.state?.moves?.length >= 2 && window.__bg.room().state.board[7][7] === 1`, 10000);
         check('五子棋真实点击落子，电脑随后应手', !!placed, await page.js(`JSON.stringify(window.__bg.room()?.state?.moves?.length)`));
       } else {
         // 提示点画在格子中心 pad+(i+0.5)*cell，点击命中用 floor：点第 (2,3) 格中心必须落在 (2,3)，不能落到相邻格
         // 提示点/棋子画在格子中心 pad+(i+0.5)*cell，点击命中用 floor：点第 (2,3) 格中心必须落在 (2,3)，不能落到相邻格
-        const pt = await page.js(`(() => { const box = document.querySelector('#board-box').getBoundingClientRect(); const side = box.width; const pad = side * 0.035; const cell = (side - pad * 2) / 8; return { x: box.left + pad + 3.5 * cell, y: box.top + pad + 2.5 * cell }; })()`);
+        const pt = await boardPoint(page, 2, 3);
         await page.mouse(pt.x, pt.y);
         const placed = await page.waitFor('黑白棋落子+AI 应手', `window.__bg.room()?.state?.moves?.length >= 2`, 10000);
         const landed = await page.js(`window.__bg.room()?.state?.board?.[2]?.[3] === 1`);
@@ -297,9 +313,10 @@ try {
       check(`${g} 对电脑悔棋：撤回自己上一手并轮到自己`, !!undoOk, await page.js(`JSON.stringify(window.__bg.room()?.state?.moves?.length)`));
 
       // 再落一手（电脑应手），随后认输并复盘
-      const pt2 = await page.js(`(() => { const box = document.querySelector('#board-box').getBoundingClientRect(); const side = box.width; if (window.__bg.kind() === 'gomoku') { const pad = side * 0.056; const cell = (side - pad * 2) / 14; return { x: box.left + pad + 7 * cell, y: box.top + pad + 7 * cell }; } const pad = side * 0.035; const cell = (side - pad * 2) / 8; return { x: box.left + pad + 3.5 * cell, y: box.top + pad + 2.5 * cell }; })()`);
+      const pt2 = g === 'gomoku' ? await boardPoint(page, 0, 14) : await boardPoint(page, 2, 3);
       await page.mouse(pt2.x, pt2.y);
       const movedAgain = await page.waitFor(`${g} 再次落子并等电脑应手`, `window.__bg.room()?.state?.moves?.length >= 2`, 10000);
+      if (g === 'gomoku') check('五子棋透视远端角点准确命中', await page.js('window.__bg.room().state.board[0][14] === 1'));
       await page.js(`document.getElementById('btn-resign').click()`);
       const armedText = await page.js(`document.getElementById('btn-resign')?.textContent || ''`);
       await page.js(`document.getElementById('btn-resign').click()`);
@@ -1020,7 +1037,10 @@ try {
         }
         return first;
       })()`);
-      await page.js(`window.__checkers.clickKey(${picked.from}); window.__checkers.clickKey(${picked.to});`);
+      for (const k of [picked.from, picked.to]) {
+        const pt = await page.js(`window.__checkers.pixelOf(${k})`);
+        await page.mouse(pt.x, pt.y);
+      }
       const animOn = await page.js(`window.__checkers.animating()`);
       check('跳棋跳跃动画启动（腾空越过棋子）', animOn === true && picked.type === 'jump', JSON.stringify(picked));
       await sleep(110);
@@ -1038,6 +1058,13 @@ try {
       check('斗兽棋开局轮到红方', !!ready);
       await sleep(300);
       await page.shot('jungle-game.png');
+      const animal = await page.js(`(() => {
+        const j = window.__jungle;
+        return j.state().cells.findLastIndex((p, i) => p?.color === 'red' && j.legal(i).length);
+      })()`);
+      const pt = await page.js(`window.__jungle.pixelOf(${animal})`);
+      await page.mouse(pt.x, pt.y);
+      check('斗兽棋透视点选近端动物', animal >= 0 && await page.js(`window.__jungle.state().selected === ${animal}`));
       // 认输
       await page.js(`document.getElementById('btn-resign').click()`);
       const rJgArmed = await page.js(`document.getElementById('btn-resign').textContent`);
@@ -1300,11 +1327,11 @@ try {
   await gmA.click('#tbl-start');
   await gmA.waitFor('五子棋 A 开局', `!!window.__bg.room()?.state && !!document.querySelector('#board-box canvas')`, 10000);
   await gmB.waitFor('五子棋 B 开局', `!!window.__bg.room()?.state && !!document.querySelector('#board-box canvas')`, 10000);
-  const aPt = await gmA.js(`(() => { const box = document.querySelector('#board-box').getBoundingClientRect(); const side = box.width; const pad = side * 0.056; const cell = (side - pad * 2) / 14; return { x: box.left + pad + 7 * cell, y: box.top + pad + 7 * cell }; })()`);
+  const aPt = await boardPoint(gmA, 7, 7);
   await gmA.mouse(aPt.x, aPt.y);
   const gs1 = await gmB.waitFor('B 收到黑棋', `window.__bg.room()?.state?.board?.[7]?.[7] === 1 && window.__bg.room().state.turn === 'white'`, 8000);
   check('五子棋黑方落子通过 SSE 同步到白方', !!gs1);
-  const bPt = await gmB.js(`(() => { const box = document.querySelector('#board-box').getBoundingClientRect(); const side = box.width; const pad = side * 0.056; const cell = (side - pad * 2) / 14; return { x: box.left + pad + 8 * cell, y: box.top + pad + 7 * cell }; })()`);
+  const bPt = await boardPoint(gmB, 7, 8);
   await gmB.mouse(bPt.x, bPt.y);
   let gs2 = null;
   for (let attempt = 0; attempt < 3 && !gs2; attempt++) {

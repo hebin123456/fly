@@ -9,6 +9,7 @@
  *
  * 用法：node tests/pad-e2e.mjs [截图目录]
  */
+import { boardPoint } from './board-point.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -146,9 +147,9 @@ async function newTab(url = 'about:blank', mobile = false) {
     async click(sel) {
       return tab.js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true; })()`);
     },
-    async mouse(x, y) {
-      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+    async tap(point) {
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     },
     async close() {
       try {
@@ -288,8 +289,8 @@ try {
   check('PC 开局后手机自动进入棋盘视图', !!phoneInGame);
   const gInfo = await phoneGomoku.js(`(() => ({ isCtrl: window.__bg.lobby().room?.isController, seat: window.__bg.lobby().room?.mySeat, sw: document.documentElement.scrollWidth, iw: innerWidth, fab: document.getElementById('tbl-pad-fab')?.textContent || '' }))()`);
   check('手机手柄模式：绑定黑方座位、无横向溢出、显示控制浮标', gInfo.isCtrl === true && gInfo.seat === 'black' && gInfo.sw <= gInfo.iw + 1 && gInfo.fab.includes('手柄控制中'), JSON.stringify(gInfo));
-  const gTap = await phoneGomoku.js(`(() => { const box = document.querySelector('#board-box').getBoundingClientRect(); const side = box.width; const pad = side * 0.056; const cell = (side - pad * 2) / 14; return { x: box.left + pad + 7 * cell, y: box.top + pad + 7 * cell }; })()`);
-  await phoneGomoku.mouse(gTap.x, gTap.y);
+  const gTap = await boardPoint(phoneGomoku, 7, 7);
+  await phoneGomoku.tap(gTap);
   const gMoved = await pc.waitFor('手机落子同步到 PC', `window.__bg.room()?.state?.moves?.length >= 2 && window.__bg.room().state.board[7][7] === 1`, 10000);
   check('手机点击棋盘落子，PC 大屏实时同步且电脑应手', !!gMoved, await pc.js(`JSON.stringify(window.__bg.room()?.state?.moves)`));
   await phoneGomoku.shot('pad-gomoku.png');
@@ -337,8 +338,8 @@ try {
       await sleep(300);
       await phone.shot('pad-fly.png');
     } else if (game.g === 'reversi') {
-      const pt = await phone.js(`(() => { const box = document.querySelector('#board-box').getBoundingClientRect(); const side = box.width; const pad = side * 0.035; const cell = (side - pad * 2) / 8; return { x: box.left + pad + 3.5 * cell, y: box.top + pad + 2.5 * cell }; })()`);
-      await phone.mouse(pt.x, pt.y);
+      const pt = await boardPoint(phone, 2, 3);
+      await phone.tap(pt);
       actionOk = !!(await pc.waitFor('黑白棋手机落子', `window.__bg.room()?.state?.moves?.length >= 2`, 10000));
       actionInfo = await pc.js(`JSON.stringify(window.__bg.room()?.state?.moves)`);
       check('黑白棋手机点击棋盘落子，PC 同步并轮到白方电脑', actionOk, actionInfo);
@@ -351,7 +352,10 @@ try {
       await phone.shot('pad-tictactoe.png');
     } else if (game.g === 'checkers') {
       const mv = await phone.js(`(() => { const s = window.__checkers.state(); for (const k of Object.keys(s.board)) { if (s.board[k] !== 'red') continue; const l = window.__checkers.legal(Number(k)); if (l.length) return { from: Number(k), to: Number(l[0][0]) }; } return null; })()`);
-      if (mv) await phone.js(`window.__checkers.clickKey(${mv.from}); window.__checkers.clickKey(${mv.to});`);
+      if (mv) {
+        await phone.tap(await phone.js(`window.__checkers.pixelOf(${mv.from})`));
+        await phone.tap(await phone.js(`window.__checkers.pixelOf(${mv.to})`));
+      }
       actionOk = !!(await pc.waitFor('跳棋手机走子', `window.__checkers.state().moveCount >= 1`, 8000));
       actionInfo = JSON.stringify({ mv, moveCount: await pc.js(`window.__checkers.state().moveCount`) });
       check('跳棋手机走棋，PC 同步', !!mv && actionOk, actionInfo);
@@ -359,7 +363,10 @@ try {
       await phone.shot('pad-checkers.png');
     } else if (game.g === 'jungle') {
       const mv = await phone.js(`(() => { const s = window.__jungle.state(); for (let i = 0; i < s.cells.length; i++) { const p = s.cells[i]; if (!p || p.color !== 'red') continue; const l = window.__jungle.legal(i); if (l && l.length) return { from: i, to: l[0] }; } return null; })()`);
-      if (mv) await phone.js(`window.__jungle.clickCell(${mv.from}); window.__jungle.clickCell(${mv.to});`);
+      if (mv) {
+        await phone.tap(await phone.js(`window.__jungle.pixelOf(${mv.from})`));
+        await phone.tap(await phone.js(`window.__jungle.pixelOf(${mv.to})`));
+      }
       actionOk = !!(await pc.waitFor('斗兽棋手机走子', `window.__jungle.state().moveCount >= 1`, 8000));
       actionInfo = JSON.stringify({ mv, moveCount: await pc.js(`window.__jungle.state().moveCount`) });
       check('斗兽棋手机走棋，PC 同步', !!mv && actionOk, actionInfo);

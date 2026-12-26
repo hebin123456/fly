@@ -4,6 +4,8 @@
  */
 import './boardgames.css';
 import './table-lobby.css';
+import './board-depth.css';
+import { mountBoardDepth } from './board-depth';
 import {
   GOMOKU_SIZE,
   REVERSI_SIZE,
@@ -103,7 +105,7 @@ const ctx = canvas.getContext('2d')!;
 // 绘制目标上下文：主棋盘绘制指向 ctx；复盘弹窗临时指向复盘画布，绘制函数内部统一用 paintCtx
 let paintCtx: CanvasRenderingContext2D = ctx;
 let replayMode = false;
-// 黑白棋翻转动效：记录最近一手被翻棋子的「旧颜色」，用水平压缩/展开模拟翻面
+// 黑白棋翻转动效：记录最近一手被翻棋子的「旧颜色」，在翻转途中切换可见面
 const FLIP_MS = 340;
 let flipAnim: { key: string; start: number; cells: Map<string, number> } | null = null;
 let flipRaf = 0;
@@ -399,14 +401,26 @@ function redraw(): void {
   else drawReversi(side, room, room.state as ReversiState);
 }
 
+function hasDepth(): boolean {
+  return !replayMode && !!canvas.parentElement?.classList.contains('board-depth');
+}
+
 function drawStone(x: number, y: number, color: number, radius: number, alpha = 1): void {
   const ctx = paintCtx;
   ctx.save();
   ctx.globalAlpha = alpha;
+  const depth = hasDepth();
   ctx.beginPath();
   ctx.arc(x + radius * 0.12, y + radius * 0.18, radius, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(40, 26, 8, 0.24)';
   ctx.fill();
+  if (depth) {
+    ctx.beginPath();
+    ctx.arc(x, y + radius * .05, radius, 0, Math.PI * 2);
+    ctx.fillStyle = color === 1 ? '#080e16' : '#8f98a4';
+    ctx.fill();
+    ctx.translate(0, -radius * .11);
+  }
   const g = ctx.createRadialGradient(x - radius * 0.35, y - radius * 0.4, radius * 0.1, x, y, radius * 1.05);
   if (color === 1) {
     g.addColorStop(0, '#6b7480');
@@ -425,6 +439,12 @@ function drawStone(x: number, y: number, color: number, radius: number, alpha = 
     ctx.strokeStyle = 'rgba(120, 130, 140, 0.45)';
     ctx.lineWidth = Math.max(1, radius * 0.06);
     ctx.stroke();
+  }
+  if (depth) {
+    ctx.beginPath();
+    ctx.ellipse(x - radius * .32, y - radius * .48, radius * .3, radius * .12, -.45, 0, Math.PI * 2);
+    ctx.fillStyle = color === 1 ? '#ffffff42' : '#fff';
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -575,6 +595,49 @@ function reversiGeom(side: number): { pad: number; cell: number } {
   return { pad, cell: (side - pad * 2) / REVERSI_SIZE };
 }
 
+// 绕水平轴翻转一个有厚度的圆柱。先画侧壁，再按法向选择朝向玩家的黑面或白面。
+// 画布会随棋盘再倾斜 24°，因此这里把投影后的高度换回画布坐标。
+function drawDisc(x: number, y: number, r: number, from: number, to: number, t: number): void {
+  const ctx = paintCtx;
+  const tilt = 24 * Math.PI / 180;
+  const angle = Math.PI * t;
+  const normal = Math.cos(tilt + angle);
+  const ry = Math.max(.01, r * Math.abs(normal) / Math.cos(tilt));
+  const half = r * .16;
+  const offset = half * Math.sin(tilt + angle) / Math.cos(tilt);
+  const lift = Math.sin(angle);
+  const cy = y - (half + lift * r) * Math.tan(tilt);
+  const face = cy - Math.sign(normal) * offset;
+  const black = (normal > 0 ? from : to) === 1;
+  ctx.save();
+  ctx.fillStyle = `rgba(0,20,15,${.36 - lift * .22})`;
+  ctx.beginPath();
+  ctx.ellipse(x + r * .09, y + r * .12, r, r * (1 - .62 * lift), 0, 0, 2 * Math.PI);
+  ctx.fill();
+  const edge = ctx.createLinearGradient(x - r, cy, x + r, cy);
+  edge.addColorStop(0, '#25303a');
+  edge.addColorStop(.32, '#89959e');
+  edge.addColorStop(.95, '#1a252e');
+  ctx.fillStyle = edge;
+  ctx.beginPath();
+  ctx.ellipse(x, cy + Math.abs(offset), r, ry, 0, 0, Math.PI);
+  ctx.ellipse(x, cy - Math.abs(offset), r, ry, 0, Math.PI, 2 * Math.PI);
+  ctx.closePath();
+  ctx.fill();
+  const lacquer = ctx.createLinearGradient(x - r * .45, face - ry, x + r * .45, face + ry);
+  lacquer.addColorStop(0, black ? '#53606b' : '#fff');
+  lacquer.addColorStop(.48, black ? '#222b36' : '#f5f8fa');
+  lacquer.addColorStop(1, black ? '#080c12' : '#ced8e1');
+  ctx.fillStyle = lacquer;
+  ctx.beginPath();
+  ctx.ellipse(x, face, r, ry, 0, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.strokeStyle = black ? '#ffffff42' : '#fff';
+  ctx.lineWidth = Math.max(.7, r * .04);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawReversi(side: number, room: TableRoom, g: ReversiState): void {
   const ctx = paintCtx;
   const { pad, cell } = reversiGeom(side);
@@ -627,7 +690,8 @@ function drawReversi(side: number, room: TableRoom, g: ReversiState): void {
     ctx.restore();
   }
 
-  // 棋子（含翻转动效：被翻的棋子先水平压扁到 0，再以新颜色展开并略微抬高）
+  // 立体视角绘制圆柱，俯视保留原有翻转。
+  const depth = hasDepth();
   const radius = cell * 0.4;
   const anim = replayMode ? null : flipAnim;
   const flipT = anim ? Math.min(1, (performance.now() - anim.start) / FLIP_MS) : 1;
@@ -637,6 +701,10 @@ function drawReversi(side: number, room: TableRoom, g: ReversiState): void {
       if (!v) continue;
       const [x, y] = xy(r, c);
       const oldColor = anim && flipT < 1 ? anim.cells.get(`${r},${c}`) : undefined;
+      if (depth) {
+        drawDisc(x, y, radius, oldColor ?? v, v, oldColor == null ? 1 : flipT);
+        continue;
+      }
       let shown = v;
       ctx.save();
       if (oldColor != null) {
@@ -698,11 +766,10 @@ function roundRect(x: number, y: number, w: number, h: number, r: number): void 
 function hitCell(ev: MouseEvent): [number, number] | null {
   const room = currentRoom;
   if (!room || !room.state) return null;
-  const rect = canvas.getBoundingClientRect();
-  if (!rect.width) return null;
-  const side = rect.width;
-  const x = ((ev.clientX - rect.left) / rect.width) * side;
-  const y = ((ev.clientY - rect.top) / rect.height) * side;
+  // 浏览器已经将 offset 坐标逆投影至画布平面，不能用透视外框推算格子。
+  const side = canvas.clientWidth;
+  if (!side) return null;
+  const x = ev.offsetX, y = ev.offsetY;
   if (kind === 'gomoku') {
     const { pad, cell } = gomokuGeom(side);
     const c = Math.round((x - pad) / cell);
@@ -962,6 +1029,7 @@ function mountCanvas(): void {
   if (!box) return;
   canvas.style.cursor = isMyTurn(currentRoom) ? 'pointer' : 'default';
   if (canvas.parentElement !== box) box.appendChild(canvas);
+  mountBoardDepth(kind, box, gameRootEl.querySelector<HTMLElement>('.bg-board-title')!, redraw);
   resizeObs?.disconnect();
   resizeObs = new ResizeObserver(() => redraw());
   resizeObs.observe(box);

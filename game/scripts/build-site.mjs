@@ -61,11 +61,12 @@ await build({
 });
 // 保留旧的 /shared/ 地址，页面使用内容哈希地址，跨游戏切换时可直接复用浏览器缓存。
 const options = { minify: true, charset: 'utf8', target: 'es2020' };
-async function sharedAsset(name, source) {
+async function sharedAsset(name, ...sources) {
   const file = path.join(dist, 'shared', name);
-  if (source) {
+  if (sources.length) {
     const loader = path.extname(name).slice(1);
-    const { code } = await transform(await readFile(source, 'utf8'), { ...options, loader });
+    const chunks = await Promise.all(sources.map(file => readFile(file, 'utf8')));
+    const { code } = await transform(chunks.join('\n'), { ...options, loader });
     await writeFile(file, code);
   }
   const hash = createHash('sha256').update(await readFile(file)).digest('hex').slice(0, 16);
@@ -76,7 +77,7 @@ async function sharedAsset(name, source) {
 }
 await mkdir(path.join(dist, 'assets'), { recursive: true });
 const lobbyJS = await sharedAsset('tables.js');
-const lobbyCSS = await sharedAsset('tables.css', path.join(root, 'src/ui/table-lobby.css'));
+const lobbyCSS = await sharedAsset('tables.css', path.join(root, 'src/ui/table-lobby.css'), path.join(root, 'src/ui/board-depth.css'));
 const militaryJS = await sharedAsset('military.js', path.join(site, 'shared/military.js'));
 
 async function optimizePage(html, game) {

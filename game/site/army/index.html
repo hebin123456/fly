@@ -478,7 +478,7 @@
 
 <script type="module">
 import { createMilitarySync, rememberMove, repeatPenalty } from '../shared/military.js';
-import { mountTableLobby } from '../shared/tables.js';
+import { mountTableLobby, mountBoardDepth } from '../shared/tables.js';
 
 const ROWS = 12, COLS = 5;
 const RANK_VAL = { 司令: 9, 军长: 8, 师长: 7, 旅长: 6, 团长: 5, 营长: 4, 连长: 3, 排长: 2, 工兵: 1 };
@@ -1323,14 +1323,9 @@ function drawRailsInto(bEl, svgEl, els) {
   svgEl.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svgEl.innerHTML = '';
   const NS = 'http://www.w3.org/2000/svg';
-  // 先批量读取棋盘几何，避免每画一条道路都触发浏览器重排。
-  const boxes = els.map((el) => el.getBoundingClientRect());
-  const boardBox = bEl.getBoundingClientRect();
-  const left = boardBox.left + bEl.clientLeft, top = boardBox.top + bEl.clientTop;
-  const center = (r, c) => {
-    const box = boxes[idx(r, c)];
-    return [box.left - left + box.width / 2, box.top - top + box.height / 2];
-  };
+  // SVG 和格子在同一局部坐标系内，避免将透视后的屏幕坐标再次投影。
+  const boxes = els.map(el => [el.offsetLeft + el.offsetWidth / 2, el.offsetTop + el.offsetHeight / 2]);
+  const center = (r, c) => boxes[idx(r, c)];
   const segs = [];
   for (const r of [1, 5, 6, 10]) segs.push([center(r, 0), center(r, 4)]);
   for (const c of [0, 4]) segs.push([center(1, c), center(10, c)]);
@@ -2474,6 +2469,7 @@ renderRules();
 buildBoardDom();
 initMarkPop();
 
+mountBoardDepth('army', boardEl, badgeEl);
 const lobby = mountTableLobby({
   root: lobbyRoot,
   game: 'army',
