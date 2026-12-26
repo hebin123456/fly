@@ -37,6 +37,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -61,8 +62,49 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
   '.woff2': 'font/woff2',
 };
-const GZIP_MIN = 1024;
+const COMPRESS_MIN = 1024;
 const isCompressible = (mime) => /^(text\/|application\/(json|javascript)|image\/svg)/.test(mime);
+
+const gzip = promisify(zlib.gzip);
+const brotli = promisify(zlib.brotliCompress);
+
+// 优先选择客户端权重最高的编码。显式禁用的编码不受通配符影响。
+function chooseEncoding(req) {
+  const weights = new Map();
+  for (const part of (req.headers['accept-encoding'] || '').toLowerCase().split(',')) {
+    const [name, ...params] = part.trim().split(/\s*;\s*/);
+    const q = params.find((p) => p.startsWith('q='));
+    const weight = q ? Number(q.slice(2)) : 1;
+    weights.set(name, weight >= 0 && weight <= 1 ? weight : 0);
+  }
+  const quality = (name) => weights.get(name) ?? weights.get('*') ?? 0;
+  const br = quality('br'), gz = quality('gzip');
+  if ((weights.get('identity') ?? 0) > Math.max(br, gz)) return null;
+  if (br > 0 && br >= gz) return 'br';
+  return gz > 0 ? 'gzip' : null;
+}
+
+function compress(body, encoding, quality) {
+  if (encoding === 'br') {
+    return brotli(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality } });
+  }
+  return gzip(body, { level: quality });
+}
+
+// 只压缩公开的桌子列表。座位私有数据、操作回包和 SSE 事件流沿用原传输方式。
+async function sendTableList(req, res, data) {
+  const body = Buffer.from(JSON.stringify(data));
+  res.setHeader('Vary', 'Accept-Encoding');
+  const encoding = body.length >= COMPRESS_MIN && chooseEncoding(req);
+  const packed = encoding ? await compress(body, encoding, 4) : body;
+  if (encoding) res.setHeader('Content-Encoding', encoding);
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': packed.length,
+  });
+  res.end(packed);
+}
 
 /** 规则引擎（dist/server/core.mjs）：auth 游戏在服务端跑权威逻辑 */
 let core = null;
@@ -1195,13 +1237,13 @@ async function handleApi(req, res, pathname, url) {
       const gameParam = url.searchParams.get('game');
       if (gameParam) {
         if (!GAME_KEYS.includes(gameParam)) return sendJson(res, 404, { error: '没有这个游戏' });
-        return sendJson(res, 200, {
+        return await sendTableList(req, res, {
           game: gameParam,
           capacity: GAME_DEFS[gameParam].seats.length,
           tables: listTables(gameParam),
         });
       }
-      return sendJson(res, 200, { tables: listActiveTables() });
+      return await sendTableList(req, res, { tables: listActiveTables() });
     }
     const game = parts[2];
     if (!GAME_KEYS.includes(game)) return sendJson(res, 404, { error: '没有这个游戏' });
@@ -1398,6 +1440,25 @@ const cleanupTimer = setInterval(() => {
 cleanupTimer.unref?.();
 
 // ---------------------------------------------------------------- 静态文件
+// 同一资源的并发请求复用读盘和异步压缩任务。按文件版本失效，限制条目数及单文件大小。
+const variants = new Map();
+function staticBody(file, encoding) {
+  const read = async () => {
+    const body = await fsp.readFile(file.abs);
+    return encoding ? compress(body, encoding, 6) : body;
+  };
+  if (file.stat.size > 256 * 1024) return read();
+  const key = [file.abs, file.stat.mtimeMs, file.stat.ctimeMs, file.stat.size, encoding].join(':');
+  if (variants.has(key)) return variants.get(key);
+  if (variants.size >= 96) variants.delete(variants.keys().next().value);
+  const pending = read().catch((err) => {
+    if (variants.get(key) === pending) variants.delete(key);
+    throw err;
+  });
+  variants.set(key, pending);
+  return pending;
+}
+
 async function resolveFile(pathname) {
   const tryPaths = [pathname];
   if (pathname.endsWith('/')) tryPaths.push(path.join(pathname, 'index.html'));
@@ -1488,18 +1549,17 @@ const server = http.createServer(async (req, res) => {
       'X-Content-Type-Options': 'nosniff',
     };
 
+    const compressible = isCompressible(mime) && found.stat.size >= COMPRESS_MIN;
+    if (compressible) headers['Vary'] = 'Accept-Encoding';
+    const encoding = compressible ? chooseEncoding(req) : null;
+    if (encoding) headers['Content-Encoding'] = encoding;
+
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, headers);
       return res.end();
     }
 
-    let body = await fsp.readFile(found.abs);
-    const acceptsGzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
-    if (acceptsGzip && isCompressible(mime) && body.length >= GZIP_MIN) {
-      body = zlib.gzipSync(body, { level: 6 });
-      headers['Content-Encoding'] = 'gzip';
-      headers['Vary'] = 'Accept-Encoding';
-    }
+    const body = await staticBody(found, encoding);
     headers['Content-Length'] = body.length;
 
     res.writeHead(200, headers);

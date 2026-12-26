@@ -61,7 +61,7 @@ NAS 上的目录：
 │                             #   gomoku/index.html、reversi/index.html（+ 根级 assets/ 为其脚本样式）
 │                             #   army/index.html、checkers/index.html、siguo/index.html、
 │                             #   jungle/index.html、tictactoe/index.html（单文件静态）
-│                             #   shared/tables.js、shared/tables.css（8 个游戏共用的 10 桌大厅）
+│                             #   shared/（旧版共享模块与样式的兼容路径）
 │                             #   server/core.mjs（规则引擎，含飞行棋/五子棋/黑白棋，服务端权威判定）
 └─ backup/                    # 旧版备份（见上）
 ```
@@ -70,7 +70,8 @@ NAS 上的目录：
 - 端口：`10005:3000`（与旧版一致，cloudflared 隧道 `fly_cloud-cloudflared-1` 无需改动）。
 - 容器名 `fly-chess`、`restart: unless-stopped`、挂载 `app/server.mjs` 与 `app/dist`（只读）。
 - 健康检查：`wget -qO- http://127.0.0.1:3000/healthz`，返回 `{"ok":true,"app":"flygames","version":"3.2.4","tables":...,"games":["fly","gomoku","reversi","army","siguo","sanguo","checkers","jungle","tictactoe"],"roomReady":true}`。
-- 缓存策略：`/assets/*`（带内容哈希）一年 immutable；`index.html`、`board.svg` 走 `no-cache` + ETag/304；文本类响应自动 gzip。
+- `/assets/*` 和 `/fly/assets/*` 文件名带内容哈希，浏览器可缓存一年。HTML 入口及旧版未带哈希的路径通过 ETag 验证更新。
+- 大于等于 1 KiB 的文本资源与公开桌况按浏览器支持情况选择 Brotli、gzip 或原文。静态文件按版本与编码在进程内复用，最多缓存 96 项，每项原文件不超过 256 KiB。公开桌况仍为 `no-store`，不会缓存对局数据。SSE 保持实时推送。
 
 ## 更新代码（下次发版）
 
@@ -85,7 +86,7 @@ MSYS_NO_PATHCONV=1 python scripts/nas_ssh.py -f /tmp/fly-app.tgz /tmp/fly-app.tg
 # 关键：解压到「现有的」/volume1/docker/fly/app 目录里原地覆盖，不要 rm -rf 或重命名 app（否则容器 bind mount 仍指向旧目录 inode，页面不会更新）
 MSYS_NO_PATHCONV=1 python scripts/nas_ssh.py 'tar -xzf /tmp/fly-app.tgz -C /volume1/docker/fly/app && rm -f /volume1/docker/fly/app/dist/board.svg && cd /volume1/docker/fly && docker compose up -d --force-recreate >/dev/null && curl -s http://127.0.0.1:10005/healthz'
 # 注：dist/board.svg 是 2.4.0 之前飞行棋放在根目录时的遗留文件（现在在 dist/fly/ 下），顺手清掉；
-# dist/assets 现在是五子棋/黑白棋的打包脚本（由 vite.games.config.ts 输出），不要再删
+# dist/assets 还包含共享大厅、军棋和按需加载的二维码模块，请完整保留
 ```
 
 纯静态文件的替换不需要重启容器（bind mount 目录原地生效，带哈希的 assets 文件名会换新，旧文件残留无害）；

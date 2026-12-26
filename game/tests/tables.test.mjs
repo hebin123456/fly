@@ -145,6 +145,38 @@ try {
     check(`${page} 包含全站图标`, icons.every(icon => html.includes(`href="${icon}"`)));
   }
 
+  // 大厅 HTML 每次验证版本，带内容哈希的静态文件跨游戏复用，公开桌况不落缓存。
+  const pageURL = BASE + '/siguo/';
+  const plain = await fetch(pageURL, { headers: { 'Accept-Encoding': 'identity' } });
+  const source = await plain.text();
+  const etag = plain.headers.get('etag');
+  check('入口保持可更新，原文响应也声明编码协商', plain.headers.get('cache-control') === 'no-cache'
+    && plain.headers.get('vary') === 'Accept-Encoding' && etag && !plain.headers.has('content-encoding'));
+  const variants = [
+    ['gzip, br', 'br'], ['gzip', 'gzip'], ['br;q=0, gzip', 'gzip'],
+    ['br;q=0.3, gzip;q=0.8', 'gzip'], ['br;q=0, gzip;q=0', null],
+  ];
+  await Promise.all(variants.map(async ([accept, expected]) => {
+    const response = await fetch(pageURL, { headers: { 'Accept-Encoding': accept } });
+    check(`协商 ${accept} 后正文与原文一致`, response.headers.get('content-encoding') === expected
+      && await response.text() === source
+      && (!expected || Number(response.headers.get('content-length')) < Buffer.byteLength(source)));
+  }));
+  const head = await fetch(pageURL, { method: 'HEAD', headers: { 'Accept-Encoding': 'br' } });
+  const cached = await fetch(pageURL, { headers: { 'If-None-Match': etag, 'Accept-Encoding': 'br' } });
+  check('压缩资源支持 HEAD 和 304，无重复正文', head.headers.get('content-encoding') === 'br'
+    && Number(head.headers.get('content-length')) > 0 && !(await head.text())
+    && cached.status === 304 && cached.headers.get('vary') === 'Accept-Encoding' && !(await cached.text()));
+  const files = [...source.matchAll(/href="(\.\.\/assets\/(?:tables|military)-[a-f0-9]+\.(?:js|css))"/g)];
+  check('军棋首屏预加载带版本的共享模块及样式', files.length === 3 && source.includes('rel="modulepreload"'));
+  for (const [, file] of files) {
+    const asset = await fetch(new URL(file, pageURL), { method: 'HEAD' });
+    check(`${file} 在浏览器长期缓存`, asset.ok && asset.headers.get('cache-control')?.includes('immutable'));
+  }
+  const summaries = await fetch(BASE + '/api/tables?game=siguo', { headers: { 'Accept-Encoding': 'br' } });
+  check('公开桌况压缩传输且禁用缓存', summaries.headers.get('content-encoding') === 'br'
+    && summaries.headers.get('cache-control') === 'no-store' && (await summaries.json()).tables.length === 10);
+
   // ---------------------------------------------------------------- 10 张固定桌子
   console.log('桌子列表');
   const caps = { fly: 4, gomoku: 2, reversi: 2, army: 2, siguo: 4, sanguo: 3, checkers: 2, jungle: 2, tictactoe: 2 };

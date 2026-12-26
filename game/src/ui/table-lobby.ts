@@ -4,7 +4,6 @@
  * 通过 /api/tables* 与 SSE 同步；服务端只负责桌子与座位，auth 游戏（飞行棋/五子棋/黑白棋）
  * 的走法由服务端权威判定，其余游戏的走法通过 publish / intent 由房主客户端中继。
  */
-import qrcode from 'qrcode-generator';
 
 export interface SeatDef {
   key: string;
@@ -140,13 +139,14 @@ export class TableLobby {
   msgKind: '' | 'err' | 'ok' = '';
   private es: EventSource | null = null;
   private homeTimer: number | null = null;
+  private refreshing = false;
   private tables: TableSummary[] = [];
   private aiDiff: Record<string, string> = {};
   private publishSeq = 0;
   private joining = false;
   private pendingPass: { tableId: number; watch: boolean; autoWatch: boolean; error: string } | null = null;
   private passDraft = '';
-  private qrCache: { code: number; html: string } | null = null;
+  private qrCache: { url: string; html: string } | null = null;
   // —— 手机手柄 ——
   controllerMode = false;
   private padOpen = false;
@@ -558,6 +558,29 @@ export class TableLobby {
     if (this.padOpen) this.renderPadModal();
   }
 
+  // 首屏选桌不需要二维码。模块加载过程中可能已经换桌或关闭弹窗，只更新原来的节点。
+  private async renderQR(target: HTMLElement | null, url: string, pair = false): Promise<void> {
+    if (!target) return;
+    const cached = pair ? this.pairQrCache : this.qrCache;
+    if (cached?.url === url) {
+      target.innerHTML = cached.html;
+      return;
+    }
+    try {
+      const { default: qrcode } = await import('qrcode-generator');
+      if (!target.isConnected) return;
+      const qr = qrcode(0, 'M');
+      qr.addData(url);
+      qr.make();
+      const html = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+      if (pair) this.pairQrCache = { url, html };
+      else this.qrCache = { url, html };
+      target.innerHTML = html;
+    } catch {
+      target.textContent = '二维码加载失败，请使用链接';
+    }
+  }
+
   private renderPadModal(): void {
     const el = this.padEl;
     const room = this.room;
@@ -570,17 +593,7 @@ export class TableLobby {
     } else if (this.pairErr) {
       qrBlock = `<div class="tbl-pad-qrerr">${esc(this.pairErr)}<button type="button" class="tbl-btn small" data-pad-refresh="1">重试</button></div>`;
     } else if (this.pair && this.pair.expiresAt > Date.now()) {
-      try {
-        if (!this.pairQrCache || this.pairQrCache.url !== this.pair.url) {
-          const qr = qrcode(0, 'M');
-          qr.addData(this.pair.url);
-          qr.make();
-          this.pairQrCache = { url: this.pair.url, html: qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true }) };
-        }
-        qrBlock = `<div class="tbl-pad-qr">${this.pairQrCache.html}</div>`;
-      } catch {
-        qrBlock = '';
-      }
+      qrBlock = '<div class="tbl-pad-qr">正在生成二维码…</div>';
     } else if (this.pair) {
       qrBlock = `<div class="tbl-pad-qrerr">二维码已过期<button type="button" class="tbl-btn small" data-pad-refresh="1">重新生成</button></div>`;
     } else {
@@ -626,6 +639,7 @@ export class TableLobby {
         ${this.padMsg ? `<div class="tbl-msg ok">${esc(this.padMsg)}</div>` : ''}
         <p class="tbl-note">另一种方式：让朋友或自己的手机扫「邀请朋友」二维码，直接入座成为玩家（会占用一个座位，手机显示完整棋盘）。</p>
       </div>`;
+    if (this.pair) void this.renderQR(el.querySelector('.tbl-pad-qr'), this.pair.url, true);
     el.querySelector('[data-pad-close]')?.addEventListener('click', () => this.closePadModal());
     el.querySelectorAll('[data-pad-refresh]').forEach((b) =>
       b.addEventListener('click', () => {
@@ -649,17 +663,25 @@ export class TableLobby {
   }
 
   async refreshTables(): Promise<void> {
-    if (this.room) return;
+    if (this.room || this.refreshing) return;
+    this.refreshing = true;
     try {
-      const r = await fetch(apiUrl(`api/tables?game=${encodeURIComponent(this.opts.game)}`));
+      const boot = window as Window & { __firstTables?: Promise<Response | null> };
+      const early = boot.__firstTables;
+      delete boot.__firstTables;
+      const url = apiUrl(`api/tables?game=${encodeURIComponent(this.opts.game)}`);
+      const first = await early;
+      const r = first?.ok && first.url === url ? first : await fetch(url, { signal: AbortSignal.timeout?.(10000) });
       const j = (await r.json()) as { tables?: TableSummary[] };
-      if (Array.isArray(j.tables)) {
+      if (!this.room && Array.isArray(j.tables)) {
         this.tables = j.tables;
         this.paintGrid();
       }
     } catch {
       const grid = this.opts.root.querySelector('#tbl-grid');
       if (grid) grid.innerHTML = '<div class="tbl-empty">暂时读取不到桌子列表（服务器未启动或网络异常）</div>';
+    } finally {
+      this.refreshing = false;
     }
   }
 
@@ -1167,18 +1189,6 @@ export class TableLobby {
     const canStart = room.isHost && need === 0;
     const role = `${room.isHost ? '👑 房主' : '玩家'}${room.mySeat ? ` · 坐在 ${esc(this.seatLabel(room.mySeat))}` : ' · 观战中'} · 在线 ${room.online}`;
     const link = this.inviteLink();
-    let qrHtml = '';
-    try {
-      if (!this.qrCache || this.qrCache.code !== room.table) {
-        const qr = qrcode(0, 'M');
-        qr.addData(link);
-        qr.make();
-        this.qrCache = { code: room.table, html: qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true }) };
-      }
-      qrHtml = this.qrCache.html;
-    } catch {
-      qrHtml = '';
-    }
     const passLine = room.hasPassword
       ? `桌子密码：已设置 🔒 ${room.isHost ? '<button type="button" class="tbl-btn small ghost" id="tbl-clear-pass">清除密码</button>' : ''}`
       : '桌子密码：未设置（任何人可打开链接坐下）';
@@ -1228,7 +1238,7 @@ export class TableLobby {
           <aside class="tbl-side-col">
             <section class="tbl-box tbl-invite">
               <h3>邀请朋友</h3>
-              <div class="tbl-qr" id="tbl-qr">${qrHtml}</div>
+              <div class="tbl-qr" id="tbl-qr">正在生成二维码…</div>
               <p class="tbl-note">朋友用手机扫一扫，或打开邀请链接，就会进入第 ${room.table} 桌；有密码时需输入密码。</p>
             </section>
             <section class="tbl-box tbl-pad-entry">
@@ -1244,6 +1254,7 @@ export class TableLobby {
           </aside>
         </div>
       </div>`;
+    void this.renderQR(this.opts.root.querySelector('#tbl-qr'), link);
   }
 
   // ------------------------------------------------------------ 点击分发

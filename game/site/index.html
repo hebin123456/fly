@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>棋类游戏大厅 · fly.hebin.me</title>
 <meta name="description" content="飞行棋、五子棋、黑白棋、军棋、四国军棋、三国军棋、跳棋、斗兽棋、井字棋，九个游戏都在这里，挑一个开局。" />
+<script>
+  // 与首页的棋盘插图并行获取当前活跃桌子。
+  window.firstRooms = fetch('/api/tables', { cache: 'no-store', signal: AbortSignal.timeout?.(10000) }).catch(() => null);
+</script>
 <style>
   :root {
     --ink: #0f2740;
@@ -787,13 +791,19 @@
       })
       .join('');
   }
+  var loading = false;
   function load() {
-    fetch('/api/tables', { cache: 'no-store' })
-      .then(function (r) { return r.json(); })
+    if (loading) return;
+    loading = true;
+    var request = window.firstRooms || fetch('/api/tables', { cache: 'no-store', signal: AbortSignal.timeout?.(10000) });
+    delete window.firstRooms;
+    request
+      .then(function (r) { if (!r || !r.ok) throw new Error(); return r.json(); })
       .then(function (j) { render(Array.isArray(j.tables) ? j.tables : []); })
       .catch(function () {
         listEl.innerHTML = '<div class="rooms-empty">暂时读取不到桌子列表。</div>';
-      });
+      })
+      .finally(function () { loading = false; });
   }
   document.getElementById('rooms-refresh').addEventListener('click', load);
   load();

@@ -61,8 +61,8 @@ const playerList = $id<HTMLElement>('player-list');
 const logList = $id<HTMLElement>('log-list');
 const overlay = $id<HTMLElement>('overlay');
 
-declare const __BOARD_VER__: string;
-const BOARD_URL = `${import.meta.env.BASE_URL}board.svg?v=${__BOARD_VER__}`;
+declare const __BOARD_FILE__: string;
+const BOARD_URL = import.meta.env.BASE_URL + (import.meta.env.DEV ? 'board.svg' : __BOARD_FILE__);
 
 // ---------------------------------------------------------------- 全局状态
 type Tone = '' | 'big' | 'cap' | 'good';

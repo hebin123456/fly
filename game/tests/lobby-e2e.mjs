@@ -234,6 +234,7 @@ try {
     await page.click('[data-tbl-sit="1"]');
     const inRoom = await page.waitFor(`${g} 进入第 1 桌`, `!!document.querySelector('#tbl-start')`);
     check(`${g} 点坐后进入桌内面板`, !!inRoom);
+    await page.waitFor(`${g} 按需载入邀请二维码`, `!!document.querySelector('#tbl-qr svg')`, 5000);
     const roomInfo = await page.js(`(() => ({
       role: document.querySelector('.tbl-role')?.textContent || '',
       link: document.getElementById('tbl-link')?.value || '',
