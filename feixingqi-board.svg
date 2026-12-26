@@ -1,0 +1,420 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 450.5 450.5" width="901" height="901" role="img" aria-label="飞行棋棋盘">
+  <title>飞行棋棋盘</title>
+  <desc>按参考图重建的纯矢量飞行棋棋盘：17×17 格；外圈 52 格、四色归位跑道各 6 格、四角停机坪与圆孔、四条飞机跑道。</desc>
+  <defs>
+    <path id="plane" d="M0-9.4C1.1-9.4 1.7-8.5 1.7-7.3L1.7-2.5L10.3 1.2C11.1 1.5 11 2.7 10 2.7L1.7 2.7L1.7 7.6L3.8 8.1C4.3 8.3 4.2 9 3.6 9.1L-3.6 9.1C-4.2 9-4.3 8.3-3.8 8.1L-1.7 7.6L-1.7 2.7L-10 2.7C-11 2.7-11.1 1.5-10.3 1.2L-1.7-2.5L-1.7-7.3C-1.7-8.5-1.1-9.4 0-9.4Z"/>
+    <filter id="spot-shadow" x="-6%" y="-6%" width="112%" height="114%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.1" result="b"/>
+      <feOffset in="b" dx="0" dy="1.25" result="o"/>
+      <feComponentTransfer in="o" result="s"><feFuncA type="linear" slope="0.42"/></feComponentTransfer>
+      <feMerge><feMergeNode in="s"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="piece-shadow" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.3" result="b"/>
+      <feOffset in="b" dx="0.4" dy="1.7" result="o"/>
+      <feComponentTransfer in="o" result="s"><feFuncA type="linear" slope="0.5"/></feComponentTransfer>
+      <feMerge><feMergeNode in="s"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <g id="cloud-shape">
+      <circle cx="370.5" cy="260" r="25.5"/>
+      <circle cx="349.5" cy="267" r="21"/>
+      <circle cx="325.5" cy="270" r="16"/>
+      <circle cx="304.5" cy="272" r="15"/>
+      <circle cx="284.5" cy="273" r="12"/>
+      <circle cx="265.5" cy="271" r="12"/>
+      <circle cx="251.5" cy="265" r="10"/>
+      <rect x="250.5" y="238.5" width="127" height="30" rx="8"/>
+    </g>
+    <clipPath id="cloud-clip">
+      <circle cx="370.5" cy="260" r="25.5"/>
+      <circle cx="349.5" cy="267" r="21"/>
+      <circle cx="325.5" cy="270" r="16"/>
+      <circle cx="304.5" cy="272" r="15"/>
+      <circle cx="284.5" cy="273" r="12"/>
+      <circle cx="265.5" cy="271" r="12"/>
+      <circle cx="251.5" cy="265" r="10"/>
+      <rect x="250.5" y="238.5" width="127" height="30" rx="8"/>
+    </clipPath>
+  </defs>
+  <g id="board">
+    <rect id="sky" x="0" y="0" width="450.5" height="450.5" fill="#3AADEF"/>
+    <g id="sky-shades" fill="#399ED6">
+      <polygon points="106,0 159,0 106,53"/>
+      <polygon points="159,53 212,53 212,145.5 53,192 53,159"/>
+      <polygon points="238.5,53 291.5,53 291.5,115.5 239.5,139.5"/>
+    </g>
+    <g id="cloud">
+      <use xlink:href="#cloud-shape" href="#cloud-shape" fill="#8CD0F2"/>
+      <g clip-path="url(#cloud-clip)">
+        <use xlink:href="#cloud-shape" href="#cloud-shape" fill="#FFFFFF" transform="translate(0,-4.2)"/>
+      </g>
+    </g>
+    <g id="runways">
+      <g class="runway" id="runway-green" fill="#2F7C4B">
+        <rect x="114.55" y="156.7" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="114.55" y="162.9" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="114.55" y="169.1" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="114.55" y="200.3" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="114.55" y="206.5" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="114.55" y="241.7" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="114.55" y="247.9" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="114.55" y="279.1" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="114.55" y="285.3" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="114.55" y="291.5" width="9.4" height="2.3" rx="1.1"/>
+        <use class="runway-plane" xlink:href="#plane" href="#plane" transform="translate(119.25,185.75)"/>
+        <use class="runway-plane" xlink:href="#plane" href="#plane" transform="translate(119.25,264.75)"/>
+      </g>
+      <g class="runway" id="runway-yellow" fill="#F4B01C">
+        <rect x="326.55" y="156.7" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="326.55" y="162.9" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="326.55" y="169.1" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="326.55" y="200.3" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="326.55" y="206.5" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="326.55" y="241.7" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="326.55" y="247.9" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="326.55" y="279.1" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="326.55" y="285.3" width="9.4" height="2.3" rx="1.1"/>
+        <rect x="326.55" y="291.5" width="9.4" height="2.3" rx="1.1"/>
+        <use class="runway-plane" xlink:href="#plane" href="#plane" transform="translate(331.25,185.75) rotate(180)"/>
+        <use class="runway-plane" xlink:href="#plane" href="#plane" transform="translate(331.25,264.75) rotate(180)"/>
+      </g>
+      <g class="runway" id="runway-red" fill="#BA1710">
+        <rect x="156.7" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="162.9" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="169.1" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="200.3" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="206.5" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="241.7" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="247.9" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="279.1" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="285.3" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="291.5" y="114.55" width="2.3" height="9.4" rx="1.1"/>
+        <use class="runway-plane" xlink:href="#plane" href="#plane" transform="translate(185.75,119.25) rotate(90)"/>
+        <use class="runway-plane" xlink:href="#plane" href="#plane" transform="translate(264.75,119.25) rotate(90)"/>
+      </g>
+      <g class="runway" id="runway-blue" fill="#3555B0">
+        <rect x="156.7" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="162.9" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="169.1" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="200.3" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="206.5" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="241.7" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="247.9" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="279.1" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="285.3" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <rect x="291.5" y="326.55" width="2.3" height="9.4" rx="1.1"/>
+        <use class="runway-plane" xlink:href="#plane" href="#plane" transform="translate(185.75,331.25) rotate(-90)"/>
+        <use class="runway-plane" xlink:href="#plane" href="#plane" transform="translate(264.75,331.25) rotate(-90)"/>
+      </g>
+    </g>
+    <g id="blocks">
+      <g class="block" id="block-tl-top">
+        <polygon points="106,0 159,0 106,53" fill="#399ED6"/>
+        <polygon points="159,0 159,53 106,53" fill="#307545"/>
+      </g>
+      <g class="block" id="block-tr-top">
+        <polygon points="291.5,0 291.5,53 344.5,53" fill="#F5A61E"/>
+        <polygon points="291.5,0 344.5,0 344.5,53" fill="#399ED6"/>
+      </g>
+      <g class="block" id="block-r-top">
+        <polygon points="397.5,106 397.5,159 450.5,159" fill="#A8190F"/>
+        <polygon points="397.5,106 450.5,106 450.5,159" fill="#3AADEF"/>
+      </g>
+      <g class="block" id="block-r-bottom">
+        <polygon points="397.5,291.5 450.5,291.5 397.5,344.5" fill="#3955B0"/>
+        <polygon points="450.5,291.5 450.5,344.5 397.5,344.5" fill="#3AADEF"/>
+      </g>
+      <g class="block" id="block-br-bottom">
+        <polygon points="291.5,397.5 344.5,397.5 291.5,450.5" fill="#F5A61E"/>
+        <polygon points="344.5,397.5 344.5,450.5 291.5,450.5" fill="#3AADEF"/>
+      </g>
+      <g class="block" id="block-bl-bottom">
+        <polygon points="106,397.5 159,397.5 159,450.5" fill="#307545"/>
+        <polygon points="106,397.5 159,450.5 106,450.5" fill="#399ED6"/>
+      </g>
+      <g class="block" id="block-l-bottom">
+        <polygon points="0,291.5 53,291.5 53,344.5" fill="#3955B0"/>
+        <polygon points="0,291.5 53,344.5 0,344.5" fill="#3AADEF"/>
+      </g>
+      <g class="block" id="block-l-top">
+        <polygon points="0,106 53,106 0,159" fill="#399ED6"/>
+        <polygon points="53,106 53,159 0,159" fill="#A8190F"/>
+      </g>
+      <g class="block" id="block-tl-inner">
+        <polygon points="106,106 159,106 159,159" fill="#A8190F"/>
+        <polygon points="106,106 159,159 106,159" fill="#307545"/>
+      </g>
+      <g class="block" id="block-tr-inner">
+        <polygon points="291.5,106 344.5,106 291.5,159" fill="#A8190F"/>
+        <polygon points="344.5,106 344.5,159 291.5,159" fill="#F5A61E"/>
+      </g>
+      <g class="block" id="block-br-inner">
+        <polygon points="291.5,291.5 344.5,291.5 344.5,344.5" fill="#F5A61E"/>
+        <polygon points="291.5,291.5 344.5,344.5 291.5,344.5" fill="#3955B0"/>
+      </g>
+      <g class="block" id="block-bl-inner">
+        <polygon points="106,291.5 159,291.5 106,344.5" fill="#307545"/>
+        <polygon points="159,291.5 159,344.5 106,344.5" fill="#3955B0"/>
+      </g>
+    </g>
+    <g id="ring-cells">
+      <rect class="cell ring-cell" id="cell-1" data-ring="1" data-color="blue" x="212" y="0" width="26.5" height="53" fill="#3955B0"/>
+      <rect class="cell ring-cell" id="cell-2" data-ring="2" data-color="green" x="238.5" y="0" width="26.5" height="53" fill="#307545"/>
+      <rect class="cell ring-cell" id="cell-3" data-ring="3" data-color="red" x="265" y="0" width="26.5" height="53" fill="#A8190F"/>
+      <rect class="cell ring-cell" id="cell-5" data-ring="5" data-color="blue" x="291.5" y="53" width="53" height="26.5" fill="#3955B0"/>
+      <rect class="cell ring-cell" id="cell-6" data-ring="6" data-color="green" x="291.5" y="79.5" width="53" height="26.5" fill="#307545"/>
+      <rect class="cell ring-cell" id="cell-9" data-ring="9" data-color="blue" x="344.5" y="106" width="26.5" height="53" fill="#3955B0"/>
+      <rect class="cell ring-cell" id="cell-10" data-ring="10" data-color="green" x="371" y="106" width="26.5" height="53" fill="#307545"/>
+      <rect class="cell ring-cell" id="cell-12" data-ring="12" data-color="yellow" x="397.5" y="159" width="53" height="26.5" fill="#F5A61E"/>
+      <rect class="cell ring-cell" id="cell-13" data-ring="13" data-color="blue" x="397.5" y="185.5" width="53" height="26.5" fill="#3955B0"/>
+      <rect class="cell ring-cell" id="cell-14" data-ring="14" data-color="green" x="397.5" y="212" width="53" height="26.5" fill="#307545"/>
+      <rect class="cell ring-cell" id="cell-15" data-ring="15" data-color="red" x="397.5" y="238.5" width="53" height="26.5" fill="#A8190F"/>
+      <rect class="cell ring-cell" id="cell-16" data-ring="16" data-color="yellow" x="397.5" y="265" width="53" height="26.5" fill="#F5A61E"/>
+      <rect class="cell ring-cell" id="cell-18" data-ring="18" data-color="green" x="371" y="291.5" width="26.5" height="53" fill="#307545"/>
+      <rect class="cell ring-cell" id="cell-19" data-ring="19" data-color="red" x="344.5" y="291.5" width="26.5" height="53" fill="#A8190F"/>
+      <rect class="cell ring-cell" id="cell-22" data-ring="22" data-color="green" x="291.5" y="344.5" width="53" height="26.5" fill="#307545"/>
+      <rect class="cell ring-cell" id="cell-23" data-ring="23" data-color="red" x="291.5" y="371" width="53" height="26.5" fill="#A8190F"/>
+      <rect class="cell ring-cell" id="cell-25" data-ring="25" data-color="blue" x="265" y="397.5" width="26.5" height="53" fill="#3955B0"/>
+      <rect class="cell ring-cell" id="cell-26" data-ring="26" data-color="green" x="238.5" y="397.5" width="26.5" height="53" fill="#307545"/>
+      <rect class="cell ring-cell" id="cell-27" data-ring="27" data-color="red" x="212" y="397.5" width="26.5" height="53" fill="#A8190F"/>
+      <rect class="cell ring-cell" id="cell-28" data-ring="28" data-color="yellow" x="185.5" y="397.5" width="26.5" height="53" fill="#F5A61E"/>
+      <rect class="cell ring-cell" id="cell-29" data-ring="29" data-color="blue" x="159" y="397.5" width="26.5" height="53" fill="#3955B0"/>
+      <rect class="cell ring-cell" id="cell-31" data-ring="31" data-color="red" x="106" y="371" width="53" height="26.5" fill="#A8190F"/>
+      <rect class="cell ring-cell" id="cell-32" data-ring="32" data-color="yellow" x="106" y="344.5" width="53" height="26.5" fill="#F5A61E"/>
+      <rect class="cell ring-cell" id="cell-35" data-ring="35" data-color="red" x="79.5" y="291.5" width="26.5" height="53" fill="#A8190F"/>
+      <rect class="cell ring-cell" id="cell-36" data-ring="36" data-color="yellow" x="53" y="291.5" width="26.5" height="53" fill="#F5A61E"/>
+      <rect class="cell ring-cell" id="cell-38" data-ring="38" data-color="green" x="0" y="265" width="53" height="26.5" fill="#307545"/>
+      <rect class="cell ring-cell" id="cell-39" data-ring="39" data-color="red" x="0" y="238.5" width="53" height="26.5" fill="#A8190F"/>
+      <rect class="cell ring-cell" id="cell-40" data-ring="40" data-color="yellow" x="0" y="212" width="53" height="26.5" fill="#F5A61E"/>
+      <rect class="cell ring-cell" id="cell-41" data-ring="41" data-color="blue" x="0" y="185.5" width="53" height="26.5" fill="#3955B0"/>
+      <rect class="cell ring-cell" id="cell-42" data-ring="42" data-color="green" x="0" y="159" width="53" height="26.5" fill="#307545"/>
+      <rect class="cell ring-cell" id="cell-44" data-ring="44" data-color="yellow" x="53" y="106" width="26.5" height="53" fill="#F5A61E"/>
+      <rect class="cell ring-cell" id="cell-45" data-ring="45" data-color="blue" x="79.5" y="106" width="26.5" height="53" fill="#3955B0"/>
+      <rect class="cell ring-cell" id="cell-48" data-ring="48" data-color="yellow" x="106" y="79.5" width="53" height="26.5" fill="#F5A61E"/>
+      <rect class="cell ring-cell" id="cell-49" data-ring="49" data-color="blue" x="106" y="53" width="53" height="26.5" fill="#3955B0"/>
+      <rect class="cell ring-cell" id="cell-51" data-ring="51" data-color="red" x="159" y="0" width="26.5" height="53" fill="#A8190F"/>
+      <rect class="cell ring-cell" id="cell-52" data-ring="52" data-color="yellow" x="185.5" y="0" width="26.5" height="53" fill="#F5A61E"/>
+    </g>
+    <g id="home-lanes">
+      <rect class="lane" id="lane-blue" data-color="blue" x="212" y="53" width="26.5" height="132.5" fill="#3955B0"/>
+      <rect class="lane" id="lane-red" data-color="red" x="212" y="265" width="26.5" height="132.5" fill="#A8190F"/>
+      <rect class="lane" id="lane-yellow" data-color="yellow" x="53" y="212" width="132.5" height="26.5" fill="#F5A61E"/>
+      <rect class="lane" id="lane-green" data-color="green" x="265" y="212" width="132.5" height="26.5" fill="#307545"/>
+    </g>
+    <g id="center">
+      <polygon class="center-tri" id="center-blue" data-color="blue" points="185.5,185.5 265,185.5 225.25,225.25" fill="#3955B0"/>
+      <polygon class="center-tri" id="center-green" data-color="green" points="265,185.5 265,265 225.25,225.25" fill="#307545"/>
+      <polygon class="center-tri" id="center-red" data-color="red" points="265,265 185.5,265 225.25,225.25" fill="#A8190F"/>
+      <polygon class="center-tri" id="center-yellow" data-color="yellow" points="185.5,265 185.5,185.5 225.25,225.25" fill="#F5A61E"/>
+    </g>
+    <g id="ports">
+      <circle class="port" id="port-blue" data-color="blue" cx="329.7" cy="14.8" r="13.0" fill="#3955B0" stroke="#2A3E82" stroke-width="2"/>
+      <circle class="port" id="port-green" data-color="green" cx="435.7" cy="329.7" r="13.0" fill="#307545" stroke="#235633" stroke-width="2"/>
+      <circle class="port" id="port-red" data-color="red" cx="120.8" cy="435.7" r="13.0" fill="#A8190F" stroke="#7C120B" stroke-width="2"/>
+      <circle class="port" id="port-yellow" data-color="yellow" cx="14.8" cy="120.8" r="13.0" fill="#F5A61E" stroke="#B57A16" stroke-width="2"/>
+    </g>
+    <g id="spots" filter="url(#spot-shadow)">
+      <g id="ring-spots">
+        <g class="spot spot-ring" id="ring-1" data-ring="1" data-color="blue"><circle class="spot-dot" cx="225.25" cy="26.5" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-2" data-ring="2" data-color="green"><circle class="spot-dot" cx="251.75" cy="26.5" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-3" data-ring="3" data-color="red"><circle class="spot-dot" cx="278.25" cy="26.5" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-4" data-ring="4" data-color="yellow"><circle class="spot-dot" cx="306.3" cy="38.2" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-5" data-ring="5" data-color="blue"><circle class="spot-dot" cx="318" cy="66.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-6" data-ring="6" data-color="green"><circle class="spot-dot" cx="318" cy="92.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-7" data-ring="7" data-color="red"><circle class="spot-dot" cx="306.3" cy="120.8" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-8" data-ring="8" data-color="yellow"><circle class="spot-dot" cx="329.7" cy="144.2" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-9" data-ring="9" data-color="blue"><circle class="spot-dot" cx="357.75" cy="132.5" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-10" data-ring="10" data-color="green"><circle class="spot-dot" cx="384.25" cy="132.5" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-11" data-ring="11" data-color="red"><circle class="spot-dot" cx="412.3" cy="144.2" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-12" data-ring="12" data-color="yellow"><circle class="spot-dot" cx="424" cy="172.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-13" data-ring="13" data-color="blue"><circle class="spot-dot" cx="424" cy="198.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-14" data-ring="14" data-color="green"><circle class="spot-dot" cx="424" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-15" data-ring="15" data-color="red"><circle class="spot-dot" cx="424" cy="251.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-16" data-ring="16" data-color="yellow"><circle class="spot-dot" cx="424" cy="278.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-17" data-ring="17" data-color="blue"><circle class="spot-dot" cx="412.3" cy="306.3" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-18" data-ring="18" data-color="green"><circle class="spot-dot" cx="384.25" cy="318" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-19" data-ring="19" data-color="red"><circle class="spot-dot" cx="357.75" cy="318" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-20" data-ring="20" data-color="yellow"><circle class="spot-dot" cx="329.7" cy="306.3" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-21" data-ring="21" data-color="blue"><circle class="spot-dot" cx="306.3" cy="329.7" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-22" data-ring="22" data-color="green"><circle class="spot-dot" cx="318" cy="357.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-23" data-ring="23" data-color="red"><circle class="spot-dot" cx="318" cy="384.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-24" data-ring="24" data-color="yellow"><circle class="spot-dot" cx="306.3" cy="412.3" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-25" data-ring="25" data-color="blue"><circle class="spot-dot" cx="278.25" cy="424" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-26" data-ring="26" data-color="green"><circle class="spot-dot" cx="251.75" cy="424" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-27" data-ring="27" data-color="red"><circle class="spot-dot" cx="225.25" cy="424" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-28" data-ring="28" data-color="yellow"><circle class="spot-dot" cx="198.75" cy="424" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-29" data-ring="29" data-color="blue"><circle class="spot-dot" cx="172.25" cy="424" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-30" data-ring="30" data-color="green"><circle class="spot-dot" cx="144.2" cy="412.3" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-31" data-ring="31" data-color="red"><circle class="spot-dot" cx="132.5" cy="384.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-32" data-ring="32" data-color="yellow"><circle class="spot-dot" cx="132.5" cy="357.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-33" data-ring="33" data-color="blue"><circle class="spot-dot" cx="144.2" cy="329.7" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-34" data-ring="34" data-color="green"><circle class="spot-dot" cx="120.8" cy="306.3" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-35" data-ring="35" data-color="red"><circle class="spot-dot" cx="92.75" cy="318" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-36" data-ring="36" data-color="yellow"><circle class="spot-dot" cx="66.25" cy="318" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-37" data-ring="37" data-color="blue"><circle class="spot-dot" cx="38.2" cy="306.3" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-38" data-ring="38" data-color="green"><circle class="spot-dot" cx="26.5" cy="278.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-39" data-ring="39" data-color="red"><circle class="spot-dot" cx="26.5" cy="251.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-40" data-ring="40" data-color="yellow"><circle class="spot-dot" cx="26.5" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-41" data-ring="41" data-color="blue"><circle class="spot-dot" cx="26.5" cy="198.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-42" data-ring="42" data-color="green"><circle class="spot-dot" cx="26.5" cy="172.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-43" data-ring="43" data-color="red"><circle class="spot-dot" cx="38.2" cy="144.2" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-44" data-ring="44" data-color="yellow"><circle class="spot-dot" cx="66.25" cy="132.5" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-45" data-ring="45" data-color="blue"><circle class="spot-dot" cx="92.75" cy="132.5" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-46" data-ring="46" data-color="green"><circle class="spot-dot" cx="120.8" cy="144.2" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-47" data-ring="47" data-color="red"><circle class="spot-dot" cx="144.2" cy="120.8" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-48" data-ring="48" data-color="yellow"><circle class="spot-dot" cx="132.5" cy="92.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-49" data-ring="49" data-color="blue"><circle class="spot-dot" cx="132.5" cy="66.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-50" data-ring="50" data-color="green"><circle class="spot-dot" cx="144.2" cy="38.2" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-51" data-ring="51" data-color="red"><circle class="spot-dot" cx="172.25" cy="26.5" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-ring" id="ring-52" data-ring="52" data-color="yellow"><circle class="spot-dot" cx="198.75" cy="26.5" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+      </g>
+      <g id="home-spots">
+        <g class="spot" id="home-blue-1" data-color="blue"><circle class="spot-dot" cx="225.25" cy="66.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-blue-2" data-color="blue"><circle class="spot-dot" cx="225.25" cy="92.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-jump" id="home-blue-3" data-color="blue" data-jump="true">
+          <circle class="spot-dot" cx="225.25" cy="119.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/>
+          <rect x="215.15" y="114.56" width="2.2" height="9.39" rx="1" fill="#BA1710"/>
+          <rect x="221.15" y="109.55" width="2.2" height="19.39" rx="1" fill="#BA1710"/>
+          <rect x="227.15" y="109.55" width="2.2" height="19.39" rx="1" fill="#BA1710"/>
+          <rect x="233.15" y="114.56" width="2.2" height="9.39" rx="1" fill="#BA1710"/>
+        </g>
+        <g class="spot" id="home-blue-4" data-color="blue"><circle class="spot-dot" cx="225.25" cy="145.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-blue-5" data-color="blue"><circle class="spot-dot" cx="225.25" cy="172.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-blue-6" data-color="blue"><circle class="spot-dot" cx="225.25" cy="198.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-red-1" data-color="red"><circle class="spot-dot" cx="225.25" cy="384.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-red-2" data-color="red"><circle class="spot-dot" cx="225.25" cy="357.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-jump" id="home-red-3" data-color="red" data-jump="true">
+          <circle class="spot-dot" cx="225.25" cy="331.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/>
+          <rect x="215.15" y="326.56" width="2.2" height="9.39" rx="1" fill="#3555B0"/>
+          <rect x="221.15" y="321.55" width="2.2" height="19.39" rx="1" fill="#3555B0"/>
+          <rect x="227.15" y="321.55" width="2.2" height="19.39" rx="1" fill="#3555B0"/>
+          <rect x="233.15" y="326.56" width="2.2" height="9.39" rx="1" fill="#3555B0"/>
+        </g>
+        <g class="spot" id="home-red-4" data-color="red"><circle class="spot-dot" cx="225.25" cy="304.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-red-5" data-color="red"><circle class="spot-dot" cx="225.25" cy="278.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-red-6" data-color="red"><circle class="spot-dot" cx="225.25" cy="251.75" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-yellow-1" data-color="yellow"><circle class="spot-dot" cx="66.25" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-yellow-2" data-color="yellow"><circle class="spot-dot" cx="92.75" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-jump" id="home-yellow-3" data-color="yellow" data-jump="true">
+          <circle class="spot-dot" cx="119.25" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/>
+          <rect x="114.56" y="215.15" width="9.39" height="2.2" rx="1" fill="#2F7C4B"/>
+          <rect x="109.55" y="221.15" width="19.39" height="2.2" rx="1" fill="#2F7C4B"/>
+          <rect x="109.55" y="227.15" width="19.39" height="2.2" rx="1" fill="#2F7C4B"/>
+          <rect x="114.56" y="233.15" width="9.39" height="2.2" rx="1" fill="#2F7C4B"/>
+        </g>
+        <g class="spot" id="home-yellow-4" data-color="yellow"><circle class="spot-dot" cx="145.75" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-yellow-5" data-color="yellow"><circle class="spot-dot" cx="172.25" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-yellow-6" data-color="yellow"><circle class="spot-dot" cx="198.75" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-green-1" data-color="green"><circle class="spot-dot" cx="384.25" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-green-2" data-color="green"><circle class="spot-dot" cx="357.75" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot spot-jump" id="home-green-3" data-color="green" data-jump="true">
+          <circle class="spot-dot" cx="331.25" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/>
+          <rect x="326.56" y="215.15" width="9.39" height="2.2" rx="1" fill="#F4B01C"/>
+          <rect x="321.55" y="221.15" width="19.39" height="2.2" rx="1" fill="#F4B01C"/>
+          <rect x="321.55" y="227.15" width="19.39" height="2.2" rx="1" fill="#F4B01C"/>
+          <rect x="326.56" y="233.15" width="9.39" height="2.2" rx="1" fill="#F4B01C"/>
+        </g>
+        <g class="spot" id="home-green-4" data-color="green"><circle class="spot-dot" cx="304.75" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-green-5" data-color="green"><circle class="spot-dot" cx="278.25" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+        <g class="spot" id="home-green-6" data-color="green"><circle class="spot-dot" cx="251.75" cy="225.25" r="10.6" fill="#FCFCFC" stroke="#D2D2D2" stroke-width="0.8"/></g>
+      </g>
+    </g>
+    <g id="yards">
+      <rect class="yard" id="yard-yellow" data-color="yellow" x="0" y="0" width="106" height="106" fill="#F5A61E"/>
+      <rect class="yard" id="yard-blue" data-color="blue" x="344.5" y="0" width="106" height="106" fill="#3955B0"/>
+      <rect class="yard" id="yard-red" data-color="red" x="0" y="344.5" width="106" height="106" fill="#A8190F"/>
+      <rect class="yard" id="yard-green" data-color="green" x="344.5" y="344.5" width="106" height="106" fill="#307545"/>
+    </g>
+    <g id="yard-pieces" filter="url(#piece-shadow)">
+      <g class="yard-set" id="planes-yellow" data-color="yellow">
+        <g class="yard-piece" id="plane-yellow-1" transform="translate(26,26)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#EE6F12" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#EE6F12"/>
+        </g>
+        <g class="yard-piece" id="plane-yellow-2" transform="translate(80,26)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#EE6F12" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#EE6F12"/>
+        </g>
+        <g class="yard-piece" id="plane-yellow-3" transform="translate(26,80)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#EE6F12" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#EE6F12"/>
+        </g>
+        <g class="yard-piece" id="plane-yellow-4" transform="translate(80,80)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#EE6F12" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#EE6F12"/>
+        </g>
+      </g>
+      <g class="yard-set" id="planes-blue" data-color="blue">
+        <g class="yard-piece" id="plane-blue-1" transform="translate(370.5,26)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#0A12A8" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#0A12A8"/>
+        </g>
+        <g class="yard-piece" id="plane-blue-2" transform="translate(424.5,26)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#0A12A8" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#0A12A8"/>
+        </g>
+        <g class="yard-piece" id="plane-blue-3" transform="translate(370.5,80)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#0A12A8" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#0A12A8"/>
+        </g>
+        <g class="yard-piece" id="plane-blue-4" transform="translate(424.5,80)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#0A12A8" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#0A12A8"/>
+        </g>
+      </g>
+      <g class="yard-set" id="planes-red" data-color="red">
+        <g class="yard-piece" id="plane-red-1" transform="translate(26,370.5)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#B00706" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#B00706"/>
+        </g>
+        <g class="yard-piece" id="plane-red-2" transform="translate(80,370.5)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#B00706" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#B00706"/>
+        </g>
+        <g class="yard-piece" id="plane-red-3" transform="translate(26,424.5)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#B00706" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#B00706"/>
+        </g>
+        <g class="yard-piece" id="plane-red-4" transform="translate(80,424.5)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#B00706" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#B00706"/>
+        </g>
+      </g>
+      <g class="yard-set" id="planes-green" data-color="green">
+        <g class="yard-piece" id="plane-green-1" transform="translate(370.5,370.5)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#33793F" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#33793F"/>
+        </g>
+        <g class="yard-piece" id="plane-green-2" transform="translate(424.5,370.5)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#33793F" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#33793F"/>
+        </g>
+        <g class="yard-piece" id="plane-green-3" transform="translate(370.5,424.5)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#33793F" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#33793F"/>
+        </g>
+        <g class="yard-piece" id="plane-green-4" transform="translate(424.5,424.5)">
+          <circle r="13.4" fill="#FFFFFF" stroke="#DADADA" stroke-width="0.8"/>
+          <circle r="11.6" fill="none" stroke="#33793F" stroke-width="2.3"/>
+          <use xlink:href="#plane" href="#plane" transform="scale(0.78)" fill="#33793F"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

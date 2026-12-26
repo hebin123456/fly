@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>井字棋 · 棋类游戏大厅</title>
+<meta name="description" content="井字棋（三子棋）：10 张桌子的大厅系统，坐下即可和电脑或朋友对弈。" />
+<link rel="stylesheet" href="../shared/tables.css" />
+<style>
+  :root {
+    --ink: #1c2434;
+    --ink-soft: #6a768c;
+    --accent: #4f46e5;
+    --accent-deep: #3730a3;
+    --card: #ffffff;
+    --line: rgba(40, 50, 90, 0.13);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(900px 520px at 12% -10%, #e4e2ff 0%, rgba(228, 226, 255, 0) 62%),
+      radial-gradient(800px 500px at 92% 0%, #dff3ff 0%, rgba(223, 243, 255, 0) 60%),
+      linear-gradient(180deg, #f7f8ff 0%, #f0f3fb 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+  .hidden { display: none !important; }
+  .tt-layout {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 16px 20px 56px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 270px;
+    gap: 20px;
+    align-items: start;
+  }
+  .tt-card {
+    background: var(--card);
+    border: 1.5px solid var(--line);
+    border-radius: 20px;
+    padding: 16px;
+    box-shadow: 0 10px 28px rgba(40, 50, 90, 0.07);
+  }
+  .tt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .btn {
+    border: 1.5px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    border-radius: 11px;
+    padding: 8px 13px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  }
+  .btn:hover { border-color: var(--accent); background: #f3f2ff; transform: translateY(-1px); }
+  .btn.small { padding: 6px 10px; font-size: 12.5px; }
+  .btn.spacer { margin-left: auto; }
+  .tt-board {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    width: 100%;
+    max-width: 400px;
+    margin: 0 auto;
+    aspect-ratio: 1 / 1;
+    padding: 10px;
+    border-radius: 18px;
+    background: #eef0fb;
+    border: 1.5px solid var(--line);
+  }
+  .tt-cell {
+    border: none;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 4px 10px rgba(40, 50, 90, 0.06);
+    display: grid;
+    place-items: center;
+    font-family: "Arial Rounded MT Bold", "Nunito", "PingFang SC", system-ui, sans-serif;
+    font-weight: 900;
+    font-size: clamp(40px, 9vw, 76px);
+    line-height: 1;
+    cursor: pointer;
+    color: var(--ink);
+    transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
+    padding: 0;
+    user-select: none;
+  }
+  .tt-cell:hover:not(:disabled) { background: #f7f8ff; transform: translateY(-2px); box-shadow: 0 8px 18px rgba(60, 70, 140, 0.12); }
+  .tt-cell:disabled { cursor: default; }
+  .tt-cell.x { color: #e11d48; }
+  .tt-cell.o { color: #2563eb; }
+  .tt-cell.win { background: #ecfdf3; box-shadow: 0 0 0 2px #34d399 inset; }
+  .tt-cell.last { box-shadow: 0 0 0 2px #a5b4fc inset; }
+  .tt-cell.pop { animation: tttPop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+  @keyframes tttPop {
+    0% { transform: scale(0.4); opacity: 0.3; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  .status-text { font-size: 17px; font-weight: 900; line-height: 1.4; }
+  .status-text.win { color: #15803d; }
+  .status-text.lose { color: #b91c1c; }
+  .status-text.my { color: var(--accent-deep); }
+  .sub { margin: 8px 0 0; font-size: 12.5px; color: var(--ink-soft); line-height: 1.65; }
+  .rules { font-size: 12.5px; color: var(--ink-soft); line-height: 1.75; }
+  .rules b { color: var(--ink); }
+  .tt-side { display: flex; flex-direction: column; gap: 14px; }
+  .tt-seatline { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; font-size: 12px; }
+  .tt-tag { font-weight: 800; padding: 3px 8px; border-radius: 999px; background: #f1f3fd; color: #4f5b7c; }
+  .tt-tag.x { color: #be123c; background: #fff1f2; }
+  .tt-tag.o { color: #1d4ed8; background: #eff6ff; }
+  @media (max-width: 760px) {
+    .tt-layout { grid-template-columns: 1fr; gap: 14px; padding: 12px 14px 44px; }
+    .tt-board { max-width: 360px; }
+  }
+</style>
+</head>
+<body>
+  <div id="lobby-root"></div>
+  <div id="game-root" class="hidden">
+    <div class="tbl" style="--tbl-accent:#4f46e5">
+      <div class="tbl-panel" style="padding-bottom:8px">
+        <header class="tbl-head" style="margin-bottom:0">
+          <a class="tbl-back" href="/">← 游戏大厅</a>
+          <div class="tbl-brand" style="color:#3730a3">井字棋 · TIC-TAC-TOE</div>
+        </header>
+      </div>
+    </div>
+    <div class="tt-layout">
+      <div class="tt-card">
+        <div class="tt-bar">
+          <span class="tt-tag" id="table-badge">第 1 桌</span>
+          <button type="button" class="btn spacer small" id="btn-again">再来一局</button>
+          <button type="button" class="btn small hidden" id="btn-resign" style="color:#b91c1c;border-color:#e5b4b4">认输</button>
+          <button type="button" class="btn small" id="btn-leave-table">离开桌子</button>
+        </div>
+        <div class="tt-board" id="board" aria-label="井字棋棋盘"></div>
+      </div>
+      <aside class="tt-side">
+        <div class="tt-card">
+          <div class="status-text" id="status-text">准备开始…</div>
+          <p class="sub" id="sub-text"></p>
+          <p class="sub" id="move-msg"></p>
+          <div class="tt-seatline" id="seat-line"></div>
+        </div>
+        <div class="tt-card rules">
+          <b>规则</b>：双方轮流在 3×3 格子里落子，X 先手。任意一方先把 3 个自己的棋子连成一条横线、竖线或斜线即获胜；9 格下满且没人连成一线为和棋。<br />
+          <b>操作</b>：点空格落子。电脑分低 / 中 / 高三档（高级用完整极小化极大搜索，理论上不可战胜）。
+        </div>
+      </aside>
+    </div>
+  </div>
+
+<script type="module">
+import { mountTableLobby } from '../shared/tables.js';
+
+const LINES = [
+  [0, 1, 2], [3, 4, 5], [6, 7, 8],
+  [0, 3, 6], [1, 4, 7], [2, 5, 8],
+  [0, 4, 8], [2, 4, 6],
+];
+const DIFF_NAME = { easy: '低级', medium: '中级', hard: '高级' };
+const SEAT_NAME = { X: 'X 方', O: 'O 方' };
+
+const lobbyRoot = document.getElementById('lobby-root');
+const gameRoot = document.getElementById('game-root');
+const boardEl = document.getElementById('board');
+const statusEl = document.getElementById('status-text');
+const subEl = document.getElementById('sub-text');
+const moveMsgEl = document.getElementById('move-msg');
+const seatLineEl = document.getElementById('seat-line');
+const badgeEl = document.getElementById('table-badge');
+const btnAgain = document.getElementById('btn-again');
+const btnResign = document.getElementById('btn-resign');
+const btnLeave = document.getElementById('btn-leave-table');
+
+// 只建一次 9 个格子
+const cellEls = [];
+for (let i = 0; i < 9; i++) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'tt-cell';
+  btn.dataset.i = String(i);
+  btn.setAttribute('aria-label', `第 ${Math.floor(i / 3) + 1} 行第 ${(i % 3) + 1} 列`);
+  btn.addEventListener('click', () => onCellClick(i));
+  boardEl.appendChild(btn);
+  cellEls.push(btn);
+}
+
+// ---------------------------------------------------------------- 状态
+let roomRef = null;
+let isHost = false;
+let mySeat = null;
+let st = null; // 权威 / 视图状态：{ board:[9], turn, winner, winLine, lastMove }
+let myStartedAt = 0;
+let epoch = 0;
+let aiTimer = null;
+let turnTimer = null;
+let turnDeadline = 0;
+let turnKey = '';
+let moveMsg = '';
+
+function newState() {
+  return { board: new Array(9).fill(null), turn: 'X', winner: null, winLine: null, lastMove: -1 };
+}
+
+// ---------------------------------------------------------------- 规则（房主权威）
+function checkWinner(board) {
+  for (const line of LINES) {
+    const [a, b, c] = line;
+    if (board[a] && board[a] === board[b] && board[a] === board[c]) return { winner: board[a], line };
+  }
+  if (board.every((v) => v !== null)) return { winner: 'draw', line: null };
+  return null;
+}
+
+function applyMove(i, mark) {
+  if (!st || st.winner || i < 0 || i > 8 || st.board[i]) return false;
+  st.board[i] = mark;
+  st.lastMove = i;
+  const res = checkWinner(st.board);
+  if (res) {
+    st.winner = res.winner;
+    st.winLine = res.line;
+  } else {
+    st.turn = mark === 'X' ? 'O' : 'X';
+  }
+  return true;
+}
+
+function emptyCells(b) {
+  const out = [];
+  for (let i = 0; i < 9; i++) if (!b[i]) out.push(i);
+  return out;
+}
+function winLineFor(b, mark) {
+  for (const [a, c, d] of LINES) if (b[a] === mark && b[c] === mark && b[d] === mark) return true;
+  return false;
+}
+function minimax(b, current, aiMark, depth, alpha, beta) {
+  if (winLineFor(b, aiMark)) return 10 - depth;
+  if (winLineFor(b, aiMark === 'X' ? 'O' : 'X')) return depth - 10;
+  const empties = emptyCells(b);
+  if (!empties.length) return 0;
+  const maximizing = current === aiMark;
+  let best = maximizing ? -Infinity : Infinity;
+  for (const i of empties) {
+    b[i] = current;
+    const val = minimax(b, current === 'X' ? 'O' : 'X', aiMark, depth + 1, alpha, beta);
+    b[i] = null;
+    if (maximizing) {
+      best = Math.max(best, val);
+      alpha = Math.max(alpha, best);
+    } else {
+      best = Math.min(best, val);
+      beta = Math.min(beta, best);
+    }
+    if (alpha >= beta) break;
+  }
+  return best;
+}
+function aiChoose(b, aiMark, difficulty) {
+  const human = aiMark === 'X' ? 'O' : 'X';
+  const empties = emptyCells(b);
+  if (!empties.length) return null;
+  const rand = () => empties[Math.floor(Math.random() * empties.length)];
+  if (difficulty === 'easy' && Math.random() < 0.75) return rand();
+  if (difficulty !== 'hard') {
+    for (const i of empties) {
+      b[i] = aiMark;
+      const w = winLineFor(b, aiMark);
+      b[i] = null;
+      if (w) return i;
+    }
+    for (const i of empties) {
+      b[i] = human;
+      const w = winLineFor(b, human);
+      b[i] = null;
+      if (w) return i;
+    }
+    if (Math.random() < 0.35) return rand();
+  }
+  const copy = b.slice();
+  let best = -Infinity;
+  let bestMove = empties[0];
+  for (const i of empties) {
+    copy[i] = aiMark;
+    const val = minimax(copy, human, aiMark, 1, -Infinity, Infinity);
+    copy[i] = null;
+    if (val > best) {
+      best = val;
+      bestMove = i;
+    }
+  }
+  return bestMove;
+}
+
+// ---------------------------------------------------------------- 房主中继
+function publish() {
+  if (!isHost || !st) return;
+  void lobby.action('publish', { views: { _spec: st, X: st, O: st } });
+}
+
+/** 认输：本局判负，对方获胜 */
+function applyResign(seat) {
+  if (!st || st.winner || (seat !== 'X' && seat !== 'O')) return false;
+  st.winner = seat === 'X' ? 'O' : 'X';
+  st.resignedBy = seat;
+  return true;
+}
+
+function onIntent(seat, intent) {
+  if (!isHost || !st || !intent) return;
+  if (st.winner) return;
+  if (intent.type === 'resign') {
+    if (applyResign(seat)) {
+      clearTurnTimer();
+      clearTimeout(aiTimer);
+      publish();
+      render();
+    }
+    return;
+  }
+  if (st.turn !== seat) return;
+  if (intent.type === 'move' && applyMove(intent.i, seat)) {
+    publish();
+    render();
+    maybeAi();
+    scheduleTurnTimer();
+  }
+}
+
+function turnLimitMs() {
+  const v = Number(roomRef?.turnLimitMs);
+  return v > 0 ? v : 60000;
+}
+function seatAutoControlled(seat) {
+  const s = roomRef?.seats?.[seat];
+  return !!s && (s.kind === 'ai' || s.auto === true);
+}
+function seatAiDelay(seat) {
+  const d = roomRef?.seats?.[seat]?.difficulty || 'medium';
+  return d === 'easy' ? 360 : d === 'medium' ? 440 : 540;
+}
+function clearTurnTimer() {
+  if (turnTimer) clearTimeout(turnTimer);
+  turnTimer = null;
+  turnDeadline = 0;
+  turnKey = '';
+}
+function scheduleTurnTimer() {
+  if (!isHost || !st || st.winner) {
+    clearTurnTimer();
+    return;
+  }
+  const seat = st.turn;
+  if (seatAutoControlled(seat)) {
+    clearTurnTimer();
+    return;
+  }
+  const key = `${st.turn}:${st.board.map((v) => v || '.').join('')}:${st.winner || ''}`;
+  if (turnTimer && turnKey === key) return;
+  clearTurnTimer();
+  turnKey = key;
+  const ms = turnLimitMs();
+  turnDeadline = Date.now() + ms;
+  const myEpoch = epoch;
+  turnTimer = setTimeout(() => {
+    turnTimer = null;
+    turnDeadline = 0;
+    if (myEpoch !== epoch || !isHost || !st || st.winner) return;
+    if (st.turn !== seat || seatAutoControlled(seat)) return;
+    hostTimeoutMove(seat);
+  }, ms);
+}
+/** 思考超时：电脑替当前座位走一步，控制权仍在玩家手里（下一步不操作再等 1 分钟） */
+function hostTimeoutMove(seat) {
+  if (!isHost || !st || st.winner || st.turn !== seat) return;
+  const mv = aiChoose(st.board.slice(), seat, 'medium');
+  if (mv == null) {
+    st.winner = 'draw';
+    publish();
+    render();
+    return;
+  }
+  if (applyMove(mv, seat)) {
+    publish();
+    render();
+    maybeAi();
+    scheduleTurnTimer();
+  }
+}
+
+function maybeAi() {
+  clearTimeout(aiTimer);
+  if (!isHost || !st || st.winner) return;
+  const seat = st.turn;
+  if (!seatAutoControlled(seat)) return;
+  const myEpoch = epoch;
+  const delay = seatAiDelay(seat);
+  aiTimer = setTimeout(() => {
+    if (myEpoch !== epoch || !isHost || !st || st.winner) return;
+    if (st.turn !== seat || !seatAutoControlled(seat)) return;
+    const mv = aiChoose(st.board.slice(), seat, roomRef?.seats?.[seat]?.difficulty || 'medium');
+    if (mv == null) return;
+    if (applyMove(mv, seat)) {
+      publish();
+      render();
+      maybeAi();
+      scheduleTurnTimer();
+    }
+  }, delay);
+}
+
+// ---------------------------------------------------------------- 大厅回调
+function onLobbyRoom(room, events) {
+  const wasStarted = !!roomRef?.started;
+  roomRef = room;
+  isHost = room.isHost;
+  mySeat = room.mySeat;
+  if (!room.started) {
+    if (wasStarted || !gameRoot.classList.contains('hidden')) resetView();
+    lobbyRoot.classList.remove('hidden');
+    gameRoot.classList.add('hidden');
+    return;
+  }
+  lobbyRoot.classList.add('hidden');
+  gameRoot.classList.remove('hidden');
+  if (isHost) {
+    if (myStartedAt !== room.startedAt || !st) {
+      epoch += 1;
+      clearTimeout(aiTimer);
+      clearTurnTimer();
+      myStartedAt = room.startedAt;
+      // 房主刷新页面后可从最近一次广播的状态继续
+      st = room.state ? JSON.parse(JSON.stringify(room.state)) : newState();
+      moveMsg = '';
+      publish();
+      render();
+      maybeAi();
+      scheduleTurnTimer();
+    } else {
+      for (const ev of events || []) {
+        if (ev.type === 'intent') onIntent(ev.seat, ev.intent);
+      }
+      render();
+      maybeAi();
+      scheduleTurnTimer();
+    }
+  } else {
+    moveMsg = '';
+    st = room.state || null;
+    render();
+  }
+}
+
+function resetView() {
+  epoch += 1;
+  clearTimeout(aiTimer);
+  clearTurnTimer();
+  st = null;
+  myStartedAt = 0;
+  moveMsg = '';
+  render();
+}
+
+function onLeave() {
+  roomRef = null;
+  isHost = false;
+  mySeat = null;
+  resetView();
+  lobbyRoot.classList.remove('hidden');
+  gameRoot.classList.add('hidden');
+}
+
+// ---------------------------------------------------------------- 渲染
+function render() {
+  const cur = st;
+  if (btnResign) btnResign.classList.toggle('hidden', !cur || !!cur.winner || !mySeat);
+  const myTurn = !!cur && !cur.winner && !!mySeat && cur.turn === mySeat;
+  for (let i = 0; i < 9; i++) {
+    const el = cellEls[i];
+    const v = cur ? cur.board[i] : null;
+    const next = v || '';
+    if (el.dataset.mark !== next) {
+      el.dataset.mark = next;
+      el.textContent = next;
+      el.classList.remove('pop');
+      if (next) {
+        void el.offsetWidth;
+        el.classList.add('pop');
+      }
+    }
+    el.className =
+      'tt-cell' +
+      (v ? ' ' + v.toLowerCase() : '') +
+      (cur && cur.winLine && cur.winLine.includes(i) ? ' win' : '') +
+      (cur && cur.lastMove === i ? ' last' : '');
+    el.disabled = !cur || !!v || !!cur.winner || !myTurn;
+  }
+  const myName = mySeat ? SEAT_NAME[mySeat] : '观战';
+  badgeEl.textContent = `第 ${roomRef?.table ?? '-'} 桌 · 你执 ${myName}`;
+  if (seatLineEl) {
+    seatLineEl.innerHTML = ['X', 'O']
+      .map((k) => {
+        const s = roomRef?.seats?.[k];
+        const who = !s ? '空' : s.kind === 'ai' ? `电脑·${DIFF_NAME[s.difficulty || 'medium']}` : `${s.mine ? '你' : (s.name || '玩家')}${s.isHost ? ' 👑' : ''}`;
+        return `<span class="tt-tag ${k.toLowerCase()}">${SEAT_NAME[k]}：${who}</span>`;
+      })
+      .join('');
+  }
+  statusEl.className = 'status-text';
+  subEl.textContent = '';
+  moveMsgEl.textContent = moveMsg;
+  if (!cur) {
+    statusEl.textContent = '准备开始…';
+    return;
+  }
+  if (cur.winner === 'draw') {
+    statusEl.textContent = '平局，不分胜负';
+    subEl.textContent = '九格都满了，谁也没连成一线。';
+    return;
+  }
+  if (cur.winner) {
+    const myWin = mySeat === cur.winner;
+    if (mySeat) {
+      statusEl.textContent = myWin ? '你赢了！' : `${SEAT_NAME[cur.winner]} 获胜`;
+      statusEl.classList.add(myWin ? 'win' : 'lose');
+      subEl.textContent = isHost ? '点「再来一局」继续，或让同桌的人重新开局。' : '等待房主再来一局…';
+    } else {
+      statusEl.textContent = `${SEAT_NAME[cur.winner]} 获胜！`;
+      statusEl.classList.add('win');
+      subEl.textContent = '你正在观战。';
+    }
+    return;
+  }
+  if (!mySeat) {
+    statusEl.textContent = `轮到 ${SEAT_NAME[cur.turn]} 落子`;
+    subEl.textContent = '你正在观战，等下一局让房主给你留个座位。';
+    return;
+  }
+  if (cur.turn === mySeat) {
+    statusEl.textContent = `轮到你落子（${mySeat}）`;
+    statusEl.classList.add('my');
+    subEl.textContent = '点空格落子，先连成三子者胜。';
+  } else {
+    const s = roomRef?.seats?.[cur.turn];
+    const isAi = s && (s.kind === 'ai' || s.auto === true);
+    const offline = s && s.kind === 'human' && !s.auto && s.connected === false;
+    statusEl.textContent = isAi
+      ? s.auto
+        ? `对方掉线，电脑代打中（${cur.turn}）…`
+        : `电脑思考中（${cur.turn}）…`
+      : offline
+        ? `对方已掉线，等待重连（${cur.turn}）…`
+        : `等待对方落子（${cur.turn}）`;
+    subEl.textContent = isAi ? '电脑会很快落子；玩家回来后会交还控制权。' : offline ? '超过 1 分钟未重连将由电脑代打。' : '对方落子后会自动同步过来。';
+  }
+}
+
+// ---------------------------------------------------------------- 操作
+function onCellClick(i) {
+  if (!st || st.winner || st.board[i]) return;
+  if (!mySeat || st.turn !== mySeat) return;
+  moveMsg = '';
+  if (isHost) {
+    if (applyMove(i, mySeat)) {
+      publish();
+      render();
+      maybeAi();
+      scheduleTurnTimer();
+    }
+    return;
+  }
+  const cur = st;
+  // 乐观提示，实际状态以房主广播为准
+  moveMsg = '已落子，等待房主确认…';
+  render();
+  void lobby.action('intent', { intent: { type: 'move', i } }).then((room) => {
+    if (!room) {
+      moveMsg = '落子没有成功，请重试';
+      st = cur;
+      render();
+    }
+  });
+}
+
+btnLeave.addEventListener('click', () => {
+  if (st && !st.winner && mySeat && !confirm('对局还在进行，确定离开这张桌子吗？')) return;
+  void lobby.leave();
+});
+let resignArmed = false;
+let resignTimer = null;
+btnResign?.addEventListener('click', () => {
+  if (!st || st.winner || !mySeat) return;
+  if (!resignArmed) {
+    resignArmed = true;
+    btnResign.textContent = '再点确认认输';
+    clearTimeout(resignTimer);
+    resignTimer = setTimeout(() => {
+      resignArmed = false;
+      if (btnResign) btnResign.textContent = '认输';
+    }, 3000);
+    return;
+  }
+  resignArmed = false;
+  clearTimeout(resignTimer);
+  btnResign.textContent = '认输';
+  if (isHost) {
+    if (applyResign(mySeat)) {
+      clearTurnTimer();
+      clearTimeout(aiTimer);
+      publish();
+      render();
+    }
+    return;
+  }
+  msg = '等待房主确认…';
+  render();
+  void lobby.action('intent', { intent: { type: 'resign' } }).then((room) => {
+    if (!room) {
+      msg = '认输没有成功，请重试';
+      render();
+    }
+  });
+});
+btnAgain.addEventListener('click', () => {
+  if (!isHost) return;
+  void lobby.action('again');
+});
+
+const lobby = mountTableLobby({
+  root: lobbyRoot,
+  game: 'tictactoe',
+  title: '井字棋 · 三子连线',
+  subtitle: '3×3 棋盘，X 先 O 后，先连成三子者胜。三档电脑（高级不会输）+ 可以和朋友同桌对弈。',
+  accent: '#4f46e5',
+  seats: [
+    { key: 'X', label: 'X 方', color: '#e11d48' },
+    { key: 'O', label: 'O 方', color: '#2563eb' },
+  ],
+  minPlayers: 2,
+  rulesNote: '没有额外规则选项：X 先手，三子连线即胜。',
+  rulesHtml: `<b>规则</b>：双方轮流在 3×3 格子里落子，X 先手。任意一方先把 3 个自己的棋子连成一条横线、竖线或斜线即获胜；9 格下满且没人连成一线为和棋。`,
+  onRoom: onLobbyRoom,
+  onLeave,
+});
+
+// 调试 / 测试钩子
+window.__ttt = {
+  state: () => st,
+  clickCell: (i) => onCellClick(i),
+  turnDeadline: () => turnDeadline,
+  turnLimitMs: () => turnLimitMs(),
+  lobby: () => lobby,
+};
+
+void lobby.init();
+</script>
+</body>
+</html>

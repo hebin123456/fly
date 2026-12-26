@@ -1,0 +1,13 @@
+# 内部工作区数据 / 临时目录（不纳入仓库）
+.workbuddy/
+.gh-tmp/
+.stage-*/
+*.log
+
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 系统文件
+.DS_Store
+Thumbs.db

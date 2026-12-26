@@ -1,0 +1,1501 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>跳棋 · 棋类游戏大厅</title>
+<meta name="description" content="中国跳棋（六角星跳棋）：10 子对 10 子，10 张桌子的大厅系统，支持电脑与朋友联机对弈。" />
+<link rel="stylesheet" href="../shared/tables.css" />
+<style>
+  :root {
+    --ink: #2b1d33;
+    --ink-soft: #7b6a86;
+    --accent: #8b5cf6;
+    --accent-deep: #6d28d9;
+    --card: #fffdfd;
+    --line: rgba(70, 40, 90, 0.14);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(900px 520px at 12% -10%, #efe4ff 0%, rgba(239, 228, 255, 0) 62%),
+      radial-gradient(800px 500px at 90% 0%, #ffe9f3 0%, rgba(255, 233, 243, 0) 60%),
+      linear-gradient(180deg, #fbf7ff 0%, #f6f2fa 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+  .ck-layout {
+    max-width: 1060px;
+    margin: 0 auto;
+    padding: 12px 20px 56px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 20px;
+    align-items: start;
+  }
+  .ck-card {
+    background: var(--card);
+    border: 1.5px solid var(--line);
+    border-radius: 22px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(70, 40, 90, 0.08);
+  }
+  .ck-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .btn {
+    border: 1.5px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    border-radius: 11px;
+    padding: 8px 13px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  }
+  .btn:hover { border-color: var(--accent); background: #f7f2ff; transform: translateY(-1px); }
+  .btn.small { padding: 6px 10px; font-size: 12.5px; }
+  .btn.spacer { margin-left: auto; }
+  .ck-tag { font-weight: 800; font-size: 12px; padding: 4px 9px; border-radius: 999px; background: #f1eafc; color: #5b21b6; }
+  .ck-board-wrap {
+    width: 100%;
+    max-width: 540px;
+    margin: 0 auto;
+    aspect-ratio: 13.9 / 15.76;
+    border-radius: 26px;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 50% 8%, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 60%),
+      linear-gradient(160deg, #efe6fb 0%, #f8f1ff 45%, #f2e6ee 100%);
+    border: 1.5px solid rgba(70, 40, 90, 0.12);
+    box-shadow: inset 0 2px 12px rgba(255, 255, 255, 0.7), 0 14px 34px rgba(70, 40, 90, 0.12);
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: pointer; touch-action: manipulation; }
+  .status-text { font-size: 16px; font-weight: 900; line-height: 1.4; }
+  .status-text.win { color: #15803d; }
+  .status-text.lose { color: #b91c1c; }
+  .status-text.my { color: var(--accent-deep); }
+  .sub { margin: 8px 0 0; font-size: 12.5px; color: var(--ink-soft); line-height: 1.65; }
+  .ck-side { display: flex; flex-direction: column; gap: 14px; }
+  .info-row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  .info-row:last-child { border-bottom: none; }
+  .info-row span { color: var(--ink-soft); }
+  .info-row b { font-weight: 900; }
+  .dot-r, .dot-b, .dotc { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .dot-r { background: #e8503f; }
+  .dot-b { background: #3f6ee0; }
+  #info-rows .info-row span { display: inline-flex; align-items: center; }
+  .rules { font-size: 12.5px; color: var(--ink-soft); line-height: 1.75; }
+  .rules b { color: var(--ink); }
+  .move-msg {
+    margin: 10px 0 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #b91c1c;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .hidden { display: none !important; }
+  @media (max-width: 860px) {
+    .ck-layout { grid-template-columns: 1fr; gap: 14px; padding: 12px 14px 44px; }
+    .ck-board-wrap { max-width: 500px; }
+  }
+</style>
+</head>
+<body>
+  <div id="lobby-root"></div>
+  <div id="game-root" class="hidden">
+    <div class="tbl" style="--tbl-accent:#8b5cf6">
+      <div class="tbl-panel" style="padding-bottom:6px">
+        <header class="tbl-head" style="margin-bottom:0">
+          <a class="tbl-back" href="/">← 游戏大厅</a>
+          <div class="tbl-brand" style="color:#6d28d9">跳棋 · CHECKERS</div>
+        </header>
+      </div>
+    </div>
+    <div class="ck-layout">
+      <div class="ck-card">
+        <div class="ck-bar">
+          <span class="ck-tag" id="table-badge">第 1 桌</span>
+          <button type="button" class="btn small spacer" id="btn-again">再来一局</button>
+          <button type="button" class="btn small hidden" id="btn-resign" style="color:#b91c1c;border-color:#e5b4b4">认输</button>
+          <button type="button" class="btn small" id="btn-leave-table">离开桌子</button>
+        </div>
+        <div class="ck-board-wrap"><canvas id="board" aria-label="跳棋棋盘"></canvas></div>
+      </div>
+      <aside class="ck-side">
+        <div class="ck-card">
+          <div class="status-text" id="status-text">准备开始…</div>
+          <p class="sub" id="sub-text"></p>
+          <p class="move-msg hidden" id="move-msg"></p>
+        </div>
+        <div class="ck-card">
+          <div id="info-rows"></div>
+          <div class="info-row"><span>已走步数</span><b id="info-moves">0</b></div>
+        </div>
+        <div class="ck-card rules">
+          <b>规则</b>：每方 10 枚棋子占据六角星的一个角，目标是把自己的 10 枚棋子全部移进正对面的角，先占满者胜。房主可在开局前选 <b>2 人 / 3 人 / 6 人</b>：2 人执上方与下方对角；3 人各占相隔 120° 的三个角；6 人六角各据一方，其余空角是各自的目标。<br />
+          <b>走法</b>：每回合移动一枚棋子——走到相邻空格（一步），或者跳过相邻的一枚棋子落到紧挨着的空格；连续跳跃可以一次连跳多步，落到任意可达的空格。<br />
+          <b>操作</b>：点自己的棋子选中，再点绿色/金色落点移动；金色为跳跃落点。
+        </div>
+      </aside>
+    </div>
+  </div>
+
+<script type="module">
+import { mountTableLobby } from '../shared/tables.js';
+
+const ROW_LEN = [1, 2, 3, 4, 13, 12, 11, 10, 9, 10, 11, 12, 13, 4, 3, 2, 1];
+const ROWS = ROW_LEN.length;
+const COLOR_NAME = { red: '红方', blue: '蓝方', green: '绿方', yellow: '黄方', purple: '紫方', orange: '橙方' };
+const COLOR_CSS = { red: '#e8503f', blue: '#3563d6', green: '#2e9e5b', yellow: '#d9a514', purple: '#8b5cf6', orange: '#e8792e' };
+const COLOR_RGB = { red: '232,80,63', blue: '63,110,224', green: '46,158,91', yellow: '217,165,20', purple: '139,92,246', orange: '232,121,46' };
+const DIFF_NAME = { easy: '低级', medium: '中级', hard: '高级' };
+// 六个角按顺时针方向编号：0 上、1 右上、2 右下、3 下、4 左下、5 左上
+const ARM_COLOR = ['blue', 'green', 'purple', 'red', 'orange', 'yellow'];
+const COLOR_ARM = Object.fromEntries(ARM_COLOR.map((c, i) => [c, i]));
+// 顺时针方向（从正下方红方起）：下红 → 左下橙 → 左上黄 → 上蓝 → 右上绿 → 右下紫
+const CLOCKWISE_COLORS = ['red', 'orange', 'yellow', 'blue', 'green', 'purple'];
+const SEATS_BY_PLAYERS = {
+  2: ['red', 'blue'],
+  3: ['red', 'yellow', 'green'],
+  6: ['red', 'orange', 'yellow', 'blue', 'green', 'purple'],
+};
+const TARGET_ARM = Object.fromEntries(ARM_COLOR.map((c, i) => [c, (i + 3) % 6]));
+
+const key = (r, c) => r * 32 + c;
+const unkey = (k) => [Math.floor(k / 32), k % 32];
+const cxOf = (r, c) => 2 * c - (ROW_LEN[r] - 1);
+
+const cells = [];
+const cellByKey = new Map();
+for (let r = 0; r < ROWS; r++) {
+  for (let c = 0; c < ROW_LEN[r]; c++) {
+    const cell = { r, c, key: key(r, c), cx: cxOf(r, c), neighbors: [] };
+    cells.push(cell);
+    cellByKey.set(cell.key, cell);
+  }
+}
+for (const cell of cells) {
+  const { r, cx } = cell;
+  const tryAdd = (nr, ncx) => {
+    if (nr < 0 || nr >= ROWS) return;
+    const L = ROW_LEN[nr];
+    if ((ncx + (L - 1)) % 2 !== 0) return;
+    const nc = (ncx + (L - 1)) / 2;
+    if (nc < 0 || nc >= L) return;
+    const nk = key(nr, nc);
+    if (cellByKey.has(nk)) cell.neighbors.push(nk);
+  };
+  if (cell.c > 0) tryAdd(r, cx - 2);
+  if (cell.c < ROW_LEN[r] - 1) tryAdd(r, cx + 2);
+  tryAdd(r - 1, cx - 1);
+  tryAdd(r - 1, cx + 1);
+  tryAdd(r + 1, cx - 1);
+  tryAdd(r + 1, cx + 1);
+}
+
+function jumpOver(aKey, bKey) {
+  const a = cellByKey.get(aKey);
+  const b = cellByKey.get(bKey);
+  if (!a || !b) return null;
+  const nr = 2 * b.r - a.r;
+  const ncx = 2 * b.cx - a.cx;
+  if (nr < 0 || nr >= ROWS) return null;
+  const L = ROW_LEN[nr];
+  if ((ncx + (L - 1)) % 2 !== 0) return null;
+  const nc = (ncx + (L - 1)) / 2;
+  if (nc < 0 || nc >= L) return null;
+  const k = key(nr, nc);
+  return cellByKey.has(k) ? k : null;
+}
+
+/** 把上方棋臂（rows 0..3）绕棋盘中心旋转 k×60°，得到六条棋臂的 10 个孔位 */
+function rotateArmCell(r, cx, k) {
+  let u = cx / 2;
+  let v = ((r - 8) * Math.sqrt(3)) / 2;
+  if (k === 3) {
+    u = -u;
+    v = -v;
+  } else if (k !== 0) {
+    const a = (Math.PI / 3) * k;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    const u2 = u * cos - v * sin;
+    const v2 = u * sin + v * cos;
+    u = u2;
+    v = v2;
+  }
+  const rr = Math.round(8 + v / (Math.sqrt(3) / 2));
+  const rc = Math.round(2 * u);
+  const L = ROW_LEN[rr];
+  const c = (rc + (L - 1)) / 2;
+  return key(rr, Math.round(c));
+}
+const TOP_ARM_CELLS = cells.filter((c) => c.r <= 3).map((c) => [c.r, c.cx]);
+const ARM_HOME = Array.from({ length: 6 }, () => []);
+for (let k = 0; k < 6; k++) {
+  for (const [r, cx] of TOP_ARM_CELLS) ARM_HOME[k].push(rotateArmCell(r, cx, k));
+}
+const ARM_SET = ARM_HOME.map((arr) => new Set(arr));
+const HOME_BY_COLOR = Object.fromEntries(ARM_COLOR.map((c, i) => [c, ARM_HOME[i]]));
+const TARGET_SET_BY_COLOR = Object.fromEntries(ARM_COLOR.map((c) => [c, ARM_SET[TARGET_ARM[c]]]));
+
+// ---------------------------------------------------------------- 状态
+let roomRef = null;
+let isHost = false;
+let mySeat = null;
+let st = null; // { board: {key: color}, turn, winner, moveCount, lastMove }
+let selected = null;
+let dests = new Map();
+let msg = '';
+let myStartedAt = 0;
+let epoch = 0;
+let aiTimer = null;
+let turnTimer = null;
+let turnDeadline = 0;
+let turnKey = '';
+let hoverKey = null;
+let anim = null; // 走子 / 跳跃动画
+let animRaf = 0;
+let animTimer = 0; // 后台标签页 rAF 暂停时的兜底定时器
+let animCount = 0; // 累计播放次数（调试 / 测试用）
+const REDUCED_MOTION = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+const lobbyRoot = document.getElementById('lobby-root');
+const gameRoot = document.getElementById('game-root');
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status-text');
+const subEl = document.getElementById('sub-text');
+const msgEl = document.getElementById('move-msg');
+const infoRows = document.getElementById('info-rows');
+const infoMoves = document.getElementById('info-moves');
+const badgeEl = document.getElementById('table-badge');
+const btnAgain = document.getElementById('btn-again');
+const btnResign = document.getElementById('btn-resign');
+const btnLeave = document.getElementById('btn-leave-table');
+
+function clockwiseSort(list) {
+  return list.slice().sort((a, b) => CLOCKWISE_COLORS.indexOf(a) - CLOCKWISE_COLORS.indexOf(b));
+}
+function activeSeats() {
+  let keys = null;
+  if (roomRef?.seats) {
+    const occ = Object.keys(roomRef.seats).filter((k) => COLOR_NAME[k] && roomRef.seats[k]);
+    if (occ.length >= 2) keys = occ;
+  }
+  if (!keys) {
+    const p = Number(roomRef?.rules?.players || 2);
+    keys = (SEATS_BY_PLAYERS[p] || SEATS_BY_PLAYERS[2]).slice();
+  }
+  return clockwiseSort(keys);
+}
+function playersOf(state) {
+  if (state?.players && state.players.length >= 2) return state.players;
+  return ['red', 'blue'];
+}
+function nextTurnAfter(state, seat) {
+  const list = playersOf(state);
+  const resigned = state.resigned || [];
+  let i = list.indexOf(seat);
+  for (let k = 0; k < list.length; k++) {
+    i = (i + 1) % list.length;
+    if (!resigned.includes(list[i])) return list[i];
+  }
+  return seat;
+}
+/** 认输：移走自己的棋子并退出轮转；只剩一方时该方获胜 */
+function applyResign(seat) {
+  if (!st || st.winner || !playersOf(st).includes(seat)) return false;
+  if (!st.resigned) st.resigned = [];
+  if (st.resigned.includes(seat)) return false;
+  st.resigned.push(seat);
+  for (const k of Object.keys(st.board)) if (st.board[k] === seat) delete st.board[k];
+  selected = null;
+  dests = new Map();
+  const alive = playersOf(st).filter((c) => !st.resigned.includes(c));
+  if (alive.length <= 1) {
+    st.winner = alive[0] || null;
+  } else if (st.turn === seat) {
+    st.turn = nextTurnAfter(st, seat);
+  }
+  st.moveCount += 1;
+  return true;
+}
+/** 先手座位：默认玩家（房主）先手；rules.first==='ai' 时顺时针找下一位电脑座位先手（仍保持顺时针轮转） */
+function firstSeatFor(list) {
+  const seats = roomRef?.seats || {};
+  const me = mySeat && list.includes(mySeat) ? mySeat : list.find((c) => seats[c]?.kind === 'human') || list[0];
+  if (roomRef?.rules?.first === 'ai') {
+    const start = list.indexOf(me);
+    for (let k = 1; k <= list.length; k++) {
+      const c = list[(start + k) % list.length];
+      if (seats[c] && (seats[c].kind === 'ai' || seats[c].auto)) return c;
+    }
+  }
+  return me;
+}
+function newState() {
+  const list = activeSeats();
+  const board = {};
+  for (const color of list) for (const k of HOME_BY_COLOR[color] || []) board[k] = color;
+  return { board, players: list, turn: firstSeatFor(list), winner: null, moveCount: 0, lastMove: null, resigned: [] };
+}
+
+function pieceKeys(color) {
+  const out = [];
+  for (const k of Object.keys(st.board)) if (st.board[k] === color) out.push(Number(k));
+  return out;
+}
+
+function legalDests(fromKey) {
+  const out = new Map();
+  const cell = cellByKey.get(fromKey);
+  if (!cell) return out;
+  for (const n of cell.neighbors) if (st.board[n] === undefined) out.set(n, 'step');
+  const seen = new Set([fromKey]);
+  const queue = [fromKey];
+  while (queue.length) {
+    const cur = queue.shift();
+    const curCell = cellByKey.get(cur);
+    for (const n of curCell.neighbors) {
+      if (st.board[n] === undefined) continue;
+      const land = jumpOver(cur, n);
+      if (land == null || st.board[land] !== undefined || seen.has(land)) continue;
+      seen.add(land);
+      out.set(land, 'jump');
+      queue.push(land);
+    }
+  }
+  return out;
+}
+
+function progressOf(color) {
+  let done = 0;
+  const target = TARGET_SET_BY_COLOR[color];
+  if (!target) return 0;
+  for (const k of pieceKeys(color)) if (target.has(k)) done += 1;
+  return done;
+}
+
+function checkWinner() {
+  for (const color of playersOf(st)) {
+    if (progressOf(color) === 10) return color;
+  }
+  return null;
+}
+
+function applyMove(from, to) {
+  const color = st.board[from];
+  if (!color) return false;
+  delete st.board[from];
+  st.board[to] = color;
+  st.moveCount += 1;
+  st.lastMove = { from, to, color };
+  const w = checkWinner();
+  if (w) {
+    st.winner = w;
+  } else {
+    st.turn = nextTurnAfter(st, color);
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- AI（房主执行）
+function allMovesFor(color) {
+  const out = [];
+  for (const from of pieceKeys(color)) {
+    for (const [to, type] of legalDests(from)) out.push({ from, to, type });
+  }
+  return out;
+}
+
+function scoreMove(color, mv) {
+  const target = TARGET_SET_BY_COLOR[color];
+  const dist = distByColor[color];
+  if (!target || !dist) return 0;
+  let s = ((dist.get(mv.from) || 0) - (dist.get(mv.to) || 0)) * 10;
+  if (mv.type === 'jump') s += 3;
+  if (target.has(mv.to)) s += 7;
+  if (target.has(mv.from)) s -= 5;
+  return s;
+}
+
+function distToSet(targetKeys) {
+  const dist = new Map();
+  const q = [];
+  for (const k of targetKeys) {
+    dist.set(k, 0);
+    q.push(k);
+  }
+  while (q.length) {
+    const cur = q.shift();
+    const d = dist.get(cur);
+    for (const n of cellByKey.get(cur).neighbors) {
+      if (!dist.has(n)) {
+        dist.set(n, d + 1);
+        q.push(n);
+      }
+    }
+  }
+  return dist;
+}
+const distByColor = Object.fromEntries(
+  ARM_COLOR.map((color) => [color, distToSet(ARM_HOME[TARGET_ARM[color]])]),
+);
+
+function aiChoose(color, difficulty) {
+  const moves = allMovesFor(color);
+  if (!moves.length) return null;
+  if (difficulty === 'easy') {
+    if (Math.random() < 0.6) return moves[Math.floor(Math.random() * moves.length)];
+    const scored = moves.map((m) => ({ m, s: scoreMove(color, m) })).sort((a, b) => b.s - a.s);
+    const top = scored.slice(0, Math.min(4, scored.length));
+    return top[Math.floor(Math.random() * top.length)].m;
+  }
+  let best = null;
+  let bestScore = -Infinity;
+  for (const m of moves) {
+    const s = scoreMove(color, m) + (difficulty === 'medium' ? (Math.random() - 0.5) * 4 : Math.random() * 0.4);
+    if (s > bestScore) {
+      bestScore = s;
+      best = m;
+    }
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------- 房主中继
+function publish() {
+  if (!isHost || !st) return;
+  const views = { _spec: st };
+  for (const s of playersOf(st)) views[s] = st;
+  void lobby.action('publish', { views });
+}
+
+function onIntent(seat, intent) {
+  if (!isHost || !st || !intent) return;
+  if (st.winner) return;
+  if (intent.type === 'resign') {
+    if (applyResign(seat)) {
+      clearTurnTimer();
+      clearTimeout(aiTimer);
+      publish();
+      render();
+    }
+    return;
+  }
+  if (st.turn !== seat) return;
+  if (intent.type !== 'move') return;
+  const from = Number(intent.from);
+  const to = Number(intent.to);
+  if (st.board[from] !== seat) return;
+  if (!legalDests(from).has(to)) return;
+  selected = null;
+  dests = new Map();
+  const prevBoard = { ...st.board };
+  const color = prevBoard[from];
+  if (!applyMove(from, to)) return;
+  publish();
+  startMoveAnim(prevBoard, { from, to, color }, () => {
+    maybeAi();
+    scheduleTurnTimer();
+  });
+}
+
+function turnLimitMs() {
+  const v = Number(roomRef?.turnLimitMs);
+  return v > 0 ? v : 60000;
+}
+function seatAutoControlled(seat) {
+  const s = roomRef?.seats?.[seat];
+  return !!s && (s.kind === 'ai' || s.auto === true);
+}
+function seatAiDelay(seat) {
+  const d = roomRef?.seats?.[seat]?.difficulty || 'medium';
+  return d === 'easy' ? 360 : d === 'medium' ? 440 : 560;
+}
+function clearTurnTimer() {
+  if (turnTimer) clearTimeout(turnTimer);
+  turnTimer = null;
+  turnDeadline = 0;
+  turnKey = '';
+}
+function scheduleTurnTimer() {
+  if (!isHost || !st || st.winner) {
+    clearTurnTimer();
+    return;
+  }
+  const seat = st.turn;
+  if (seatAutoControlled(seat)) {
+    clearTurnTimer();
+    return;
+  }
+  const key = `${st.turn}:${st.moveCount}:${st.winner || ''}`;
+  if (turnTimer && turnKey === key) return;
+  clearTurnTimer();
+  turnKey = key;
+  const ms = turnLimitMs();
+  turnDeadline = Date.now() + ms;
+  const myEpoch = epoch;
+  turnTimer = setTimeout(() => {
+    turnTimer = null;
+    turnDeadline = 0;
+    if (myEpoch !== epoch || !isHost || !st || st.winner) return;
+    if (st.turn !== seat || seatAutoControlled(seat)) return;
+    hostTimeoutMove(seat);
+  }, ms);
+}
+/** 思考超时：电脑替当前座位走一步/跳一次（保留玩家后续回合的控制权） */
+function hostTimeoutMove(seat) {
+  if (!isHost || !st || st.winner || st.turn !== seat || anim) return;
+  const mv = aiChoose(seat, 'medium');
+  if (!mv) {
+    st.turn = nextTurnAfter(st, seat);
+    publish();
+    render();
+    scheduleTurnTimer();
+    return;
+  }
+  const prevBoard = { ...st.board };
+  const color = prevBoard[mv.from];
+  if (!applyMove(mv.from, mv.to)) return;
+  publish();
+  startMoveAnim(prevBoard, { from: mv.from, to: mv.to, color }, () => {
+    maybeAi();
+    scheduleTurnTimer();
+  });
+}
+
+function maybeAi() {
+  clearTimeout(aiTimer);
+  if (!isHost || !st || st.winner || anim) return; // 等动画播完再让电脑走
+  const seat = st.turn;
+  if (!seatAutoControlled(seat)) return;
+  const myEpoch = epoch;
+  const delay = seatAiDelay(seat);
+  aiTimer = setTimeout(() => {
+    if (myEpoch !== epoch || !isHost || !st || st.winner) return;
+    if (anim) return; // 动画结束时会再调用 maybeAi
+    if (st.turn !== seat || !seatAutoControlled(seat)) return;
+    const mv = aiChoose(seat, roomRef?.seats?.[seat]?.difficulty || 'medium');
+    if (!mv) {
+      const list = playersOf(st);
+      if (list.length === 2) st.winner = list.find((c) => c !== seat) || null;
+      else st.turn = nextTurnAfter(st, seat);
+      publish();
+      render();
+      scheduleTurnTimer();
+      return;
+    }
+    const prevBoard = { ...st.board };
+    const color = prevBoard[mv.from];
+    if (!applyMove(mv.from, mv.to)) return;
+    publish();
+    startMoveAnim(prevBoard, { from: mv.from, to: mv.to, color }, () => {
+      maybeAi();
+      scheduleTurnTimer();
+    });
+  }, delay);
+}
+
+// ---------------------------------------------------------------- 大厅回调
+function onLobbyRoom(room, events) {
+  const wasStarted = !!roomRef?.started;
+  const prevSt = st;
+  roomRef = room;
+  isHost = room.isHost;
+  mySeat = room.mySeat;
+  if (!room.started) {
+    if (wasStarted || !gameRoot.classList.contains('hidden')) resetView();
+    lobbyRoot.classList.remove('hidden');
+    gameRoot.classList.add('hidden');
+    return;
+  }
+  lobbyRoot.classList.add('hidden');
+  gameRoot.classList.remove('hidden');
+  const isNewGame = myStartedAt !== room.startedAt;
+  if (isHost) {
+    if (isNewGame || !st) {
+      epoch += 1;
+      clearTimeout(aiTimer);
+      clearTurnTimer();
+      cancelAnim();
+      myStartedAt = room.startedAt;
+      st = room.state ? JSON.parse(JSON.stringify(room.state)) : newState();
+      selected = null;
+      dests = new Map();
+      msg = '';
+      publish();
+      render();
+      maybeAi();
+      scheduleTurnTimer();
+    } else {
+      for (const ev of events || []) if (ev.type === 'intent') onIntent(ev.seat, ev.intent);
+      render();
+      maybeAi();
+      scheduleTurnTimer();
+    }
+  } else {
+    // 客人：对比新旧状态，发现对方（或电脑）走子时播放同样的跳跃动画
+    const prevBoard = prevSt && prevSt.board && !isNewGame ? { ...prevSt.board } : null;
+    const prevCount = prevSt ? prevSt.moveCount : -1;
+    if (isNewGame) cancelAnim();
+    myStartedAt = room.startedAt;
+    msg = '';
+    selected = null;
+    dests = new Map();
+    st = room.state || null;
+    const mv = !isNewGame && st && st.lastMove && prevBoard && st.moveCount > prevCount ? st.lastMove : null;
+    if (mv) startMoveAnim(prevBoard, mv);
+    else render();
+  }
+}
+
+function resetView() {
+  epoch += 1;
+  clearTimeout(aiTimer);
+  clearTurnTimer();
+  cancelAnim();
+  st = null;
+  selected = null;
+  dests = new Map();
+  msg = '';
+  myStartedAt = 0;
+  hoverKey = null;
+  render();
+}
+
+function onLeave() {
+  roomRef = null;
+  isHost = false;
+  mySeat = null;
+  resetView();
+  lobbyRoot.classList.remove('hidden');
+  gameRoot.classList.add('hidden');
+}
+
+// ---------------------------------------------------------------- 绘制（美化版）
+function geom() {
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(260, rect.width || 520);
+  const h = (w / 13.9) * 15.76;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = Math.round(w * dpr);
+  const ch = Math.round(h * dpr);
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const spacing = Math.min(w / 13.9, h / 15.76);
+  return { w, h, spacing, ox: w / 2, oy: h / 2 };
+}
+
+function px(keyVal, g) {
+  const cell = cellByKey.get(keyVal);
+  return [g.ox + (cell.cx / 2) * g.spacing, g.oy + (cell.r - 8) * g.spacing * 0.866];
+}
+
+/** 六角星木板轮廓（外尖角在外接圆上，内凹角在 r/√3 处，整体略外扩） */
+function starPath(g) {
+  const R = 6.9282;
+  const rIn = 4;
+  const tipPad = 0.86;
+  const inPad = 0.52;
+  ctx.beginPath();
+  for (let i = 0; i < 12; i++) {
+    const ang = (-90 + i * 30) * (Math.PI / 180);
+    const outer = i % 2 === 0;
+    const rad = outer ? R + tipPad : rIn + inPad;
+    const x = g.ox + Math.cos(ang) * rad * g.spacing;
+    const y = g.oy + Math.sin(ang) * rad * g.spacing;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawBoard(g) {
+  const { w, h, spacing: s } = g;
+
+  // 底板阴影
+  ctx.save();
+  ctx.shadowColor = 'rgba(60, 30, 10, 0.28)';
+  ctx.shadowBlur = s * 0.6;
+  ctx.shadowOffsetY = s * 0.28;
+  // 木质星形底板
+  ctx.fillStyle = '#8b5a2b';
+  starPath(g);
+  ctx.fill();
+  ctx.restore();
+
+  // 木质渐变（内收一点）
+  ctx.save();
+  ctx.translate(0, 0);
+  const wood = ctx.createLinearGradient(0, 0, w, h);
+  wood.addColorStop(0, '#f9e8c4');
+  wood.addColorStop(0.45, '#f0d7a6');
+  wood.addColorStop(1, '#dfb97c');
+  // 用略小的路径做木面
+  const R = 6.9282, rIn = 4, tipPad = 0.78, inPad = 0.44;
+  ctx.beginPath();
+  for (let i = 0; i < 12; i++) {
+    const ang = (-90 + i * 30) * (Math.PI / 180);
+    const rad = (i % 2 === 0 ? R + tipPad : rIn + inPad) * s;
+    const x = g.ox + Math.cos(ang) * rad;
+    const y = g.oy + Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = wood;
+  ctx.fill();
+  // 木纹
+  ctx.clip();
+  ctx.globalAlpha = 0.07;
+  ctx.strokeStyle = '#7a4b18';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 26; i++) {
+    const y = (i / 26) * h + ((i * 53) % 11);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(w * 0.3, y + 6, w * 0.65, y - 6, w, y + 3);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 内描边
+  ctx.save();
+  const R2 = 6.9282, rIn2 = 4, tipPad2 = 0.56, inPad2 = 0.3;
+  ctx.beginPath();
+  for (let i = 0; i < 12; i++) {
+    const ang = (-90 + i * 30) * (Math.PI / 180);
+    const rad = (i % 2 === 0 ? R2 + tipPad2 : rIn2 + inPad2) * s;
+    const x = g.ox + Math.cos(ang) * rad;
+    const y = g.oy + Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.strokeStyle = 'rgba(140, 92, 40, 0.42)';
+  ctx.lineWidth = Math.max(1.2, s * 0.045);
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+
+  // 六个角的本方底色（参与方颜色更明显，未参与方淡显）
+  const activeColors = new Set(st ? playersOf(st) : activeSeats());
+  const tint = (keys, colorA, colorB) => {
+    for (const k of keys) {
+      const [x, y] = px(k, g);
+      const rg = ctx.createRadialGradient(x, y, 0, x, y, s * 0.62);
+      rg.addColorStop(0, colorA);
+      rg.addColorStop(1, colorB);
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+  for (let arm = 0; arm < 6; arm++) {
+    const color = ARM_COLOR[arm];
+    const alpha = activeColors.has(color) ? 0.26 : 0.07;
+    tint(ARM_HOME[arm], `rgba(${COLOR_RGB[color]}, ${alpha})`, `rgba(${COLOR_RGB[color]}, 0)`);
+  }
+
+  // 孔位（凹陷圆孔）
+  for (const cell of cells) {
+    const [x, y] = px(cell.key, g);
+    const r = s * 0.345;
+    // 外圈高光
+    ctx.beginPath();
+    ctx.arc(x, y, r + s * 0.035, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.fill();
+    // 凹孔
+    const hole = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.15, x, y, r * 1.05);
+    hole.addColorStop(0, '#c8a570');
+    hole.addColorStop(0.55, '#dfc08e');
+    hole.addColorStop(1, '#f4e4c4');
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = hole;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(140, 96, 44, 0.35)';
+    ctx.lineWidth = Math.max(1, s * 0.03);
+    ctx.stroke();
+    // 内侧顶部阴影（凹陷感）
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r - 0.5, 0, Math.PI * 2);
+    ctx.clip();
+    const shade = ctx.createLinearGradient(0, y - r, 0, y + r);
+    shade.addColorStop(0, 'rgba(70, 40, 10, 0.22)');
+    shade.addColorStop(0.55, 'rgba(70, 40, 10, 0)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    ctx.restore();
+  }
+}
+
+function drawPeg(x, y, color, g, selectedFlag, opts) {
+  const s = g.spacing;
+  const o = opts || {};
+  const r = s * 0.36 * (o.scale ?? 1);
+  const sy = o.shadowY ?? y;
+  const shK = o.shadowScale ?? 1;
+  const shA = o.shadowAlpha ?? 1;
+  ctx.save();
+  // 阴影（腾空时可留在落点地面并变淡缩小）
+  ctx.beginPath();
+  ctx.ellipse(x + r * 0.14, sy + r * 0.26, r * 0.98 * shK, r * 0.66 * shK, 0, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(50, 30, 30, ${(0.26 * shA).toFixed(3)})`;
+  ctx.fill();
+
+  if (selectedFlag) {
+    ctx.beginPath();
+    ctx.arc(x, y, r + s * 0.11, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(124, 58, 237, 0.9)';
+    ctx.lineWidth = Math.max(2, s * 0.07);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, r + s * 0.055, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = Math.max(1.2, s * 0.035);
+    ctx.stroke();
+  }
+
+  // 球体
+  const rad = selectedFlag ? r * 1.06 : r;
+  const grad = ctx.createRadialGradient(x - rad * 0.36, y - rad * 0.42, rad * 0.08, x + rad * 0.1, y + rad * 0.15, rad * 1.15);
+  const pal = PEG_PALETTE[color] || PEG_PALETTE.blue;
+  grad.addColorStop(0, pal[0]);
+  grad.addColorStop(0.24, pal[1]);
+  grad.addColorStop(0.62, pal[2]);
+  grad.addColorStop(1, pal[3]);
+  ctx.beginPath();
+  ctx.arc(x, y, rad, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = Math.max(1, s * 0.035);
+  ctx.stroke();
+
+  // 高光
+  ctx.beginPath();
+  ctx.ellipse(x - rad * 0.32, y - rad * 0.38, rad * 0.34, rad * 0.22, -0.6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.fill();
+  // 底部反光
+  ctx.beginPath();
+  ctx.ellipse(x + rad * 0.18, y + rad * 0.52, rad * 0.36, rad * 0.14, 0.15, 0, Math.PI * 2);
+  ctx.fillStyle = pal[4];
+  ctx.fill();
+  ctx.restore();
+}
+
+const PEG_PALETTE = {
+  red: ['#ffe6df', '#ff8a73', '#e0432f', '#8f1b12', 'rgba(255,190,170,0.3)'],
+  blue: ['#e6efff', '#8fb0ff', '#3563d6', '#162f80', 'rgba(170,200,255,0.3)'],
+  green: ['#e6ffef', '#6fe09b', '#2e9e5b', '#0f5c30', 'rgba(180,255,210,0.3)'],
+  yellow: ['#fff9e0', '#ffe066', '#d9a514', '#7a5608', 'rgba(255,235,170,0.32)'],
+  purple: ['#f3e8ff', '#c39bff', '#8b5cf6', '#4c1d95', 'rgba(220,195,255,0.3)'],
+  orange: ['#fff0e0', '#ffb066', '#e8792e', '#8a3b0c', 'rgba(255,210,170,0.3)'],
+};
+
+function drawDest(x, y, type, g) {
+  const s = g.spacing;
+  const r = s * 0.34;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  if (type === 'jump') {
+    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+    grad.addColorStop(0, 'rgba(255, 236, 170, 0.95)');
+    grad.addColorStop(0.6, 'rgba(251, 191, 36, 0.8)');
+    grad.addColorStop(1, 'rgba(217, 119, 6, 0.72)');
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = '#b45309';
+    ctx.lineWidth = Math.max(1.6, s * 0.055);
+    ctx.setLineDash([s * 0.16, s * 0.1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 中心小星
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * 45 - 90) * (Math.PI / 180);
+      const rad = i % 2 === 0 ? r * 0.42 : r * 0.18;
+      const px2 = x + Math.cos(ang) * rad;
+      const py2 = y + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px2, py2);
+      else ctx.lineTo(px2, py2);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(146, 64, 14, 0.85)';
+    ctx.fill();
+  } else {
+    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+    grad.addColorStop(0, 'rgba(214, 255, 226, 0.95)');
+    grad.addColorStop(0.6, 'rgba(74, 222, 128, 0.72)');
+    grad.addColorStop(1, 'rgba(22, 163, 74, 0.62)');
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = '#15803d';
+    ctx.lineWidth = Math.max(1.6, s * 0.055);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.34, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- 走子 / 跳跃动画
+const HOP_JUMP_MS = 250;
+const HOP_STEP_MS = 200;
+const HOP_GAP_MS = 36;
+
+/** 找出 from → to 的连续跳跃路径（只含跳跃）；找不到返回 null（按走一步处理） */
+function jumpChain(board, from, to) {
+  if (from === to) return null;
+  const prev = new Map([[from, null]]);
+  const queue = [from];
+  while (queue.length) {
+    const cur = queue.shift();
+    if (cur === to) break;
+    const cell = cellByKey.get(cur);
+    if (!cell) continue;
+    for (const n of cell.neighbors) {
+      if (board[n] === undefined) continue;
+      const land = jumpOver(cur, n);
+      if (land == null || board[land] !== undefined || prev.has(land)) continue;
+      prev.set(land, cur);
+      queue.push(land);
+    }
+  }
+  if (!prev.has(to)) return null;
+  const path = [to];
+  let cur = to;
+  while (prev.get(cur) != null) {
+    cur = prev.get(cur);
+    path.unshift(cur);
+  }
+  return path;
+}
+
+function jumpMidKey(board, from, to) {
+  const cell = cellByKey.get(from);
+  if (!cell) return null;
+  for (const n of cell.neighbors) {
+    if (board[n] === undefined) continue;
+    if (jumpOver(from, n) === to) return n;
+  }
+  return null;
+}
+
+function buildMoveAnim(prevBoard, mv) {
+  if (!prevBoard || !mv) return null;
+  const from = Number(mv.from);
+  const to = Number(mv.to);
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from === to) return null;
+  const color = mv.color || prevBoard[from];
+  if (!color) return null;
+  // 先看能否组成连续跳跃路径；没有则是普通走一步
+  const chain = jumpChain(prevBoard, from, to);
+  const hops = [];
+  if (chain && chain.length > 1) {
+    for (let i = 0; i < chain.length - 1; i++) {
+      hops.push({ from: chain[i], to: chain[i + 1], type: 'jump', over: jumpMidKey(prevBoard, chain[i], chain[i + 1]) });
+    }
+  } else {
+    hops.push({ from, to, type: 'step', over: null });
+  }
+  return { color, hops, finalTo: to };
+}
+
+function cancelAnim() {
+  if (animRaf) cancelAnimationFrame(animRaf);
+  if (animTimer) clearTimeout(animTimer);
+  animRaf = 0;
+  animTimer = 0;
+  anim = null;
+}
+
+function finishAnim() {
+  if (!anim) return;
+  const done = anim.onDone;
+  if (animRaf) cancelAnimationFrame(animRaf);
+  if (animTimer) clearTimeout(animTimer);
+  animRaf = 0;
+  animTimer = 0;
+  anim = null;
+  render();
+  if (done) done();
+}
+
+function startMoveAnim(prevBoard, mv, onDone) {
+  cancelAnim();
+  const a = buildMoveAnim(prevBoard, mv);
+  if (!a || REDUCED_MOTION) {
+    render();
+    if (onDone) onDone();
+    return;
+  }
+  let clock = 0;
+  const segs = [];
+  for (const hop of a.hops) {
+    const dur = hop.type === 'jump' ? HOP_JUMP_MS : HOP_STEP_MS;
+    segs.push({ start: clock, end: clock + dur, hop });
+    clock += dur + HOP_GAP_MS;
+  }
+  anim = { ...a, segs, total: clock - HOP_GAP_MS, t0: performance.now(), onDone };
+  animCount += 1;
+  // 兜底：切到后台标签页时 rAF 会暂停，用定时器保证动画结束、游戏继续推进
+  animTimer = window.setTimeout(() => {
+    if (anim) finishAnim();
+  }, anim.total + 80);
+  render();
+  const tick = (now) => {
+    if (!anim) return;
+    if (now - anim.t0 >= anim.total) {
+      finishAnim();
+      return;
+    }
+    render();
+    animRaf = requestAnimationFrame(tick);
+  };
+  animRaf = requestAnimationFrame(tick);
+}
+
+/** 当前动画帧：所在跳跃段、进度 t 与是否最后一段 */
+function animFrameNow() {
+  if (!anim) return null;
+  const el = performance.now() - anim.t0;
+  const segs = anim.segs;
+  if (el >= anim.total) {
+    const seg = segs[segs.length - 1];
+    return { hop: seg.hop, seg, t: 1, last: true };
+  }
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (el < seg.end) {
+      const t = el <= seg.start ? 0 : (el - seg.start) / (seg.end - seg.start);
+      return { hop: seg.hop, seg, t, last: i === segs.length - 1 };
+    }
+  }
+  return null;
+}
+
+function drawAnimFrame(af, g) {
+  const hop = af.hop;
+  const s = g.spacing;
+  const [ax, ay] = px(hop.from, g);
+  const [bx, by] = px(hop.to, g);
+  const t = Math.max(0, Math.min(1, af.t));
+  const mx = (ax + bx) / 2;
+  const my = (ay + by) / 2;
+  const isJump = hop.type === 'jump';
+  const liftMax = s * (isJump ? 1.02 : 0.24);
+
+  // 被跳过的棋子：被越过时轻轻压低（和移动棋子同帧）
+  if (isJump && hop.over != null) {
+    const oc = st && st.board[hop.over];
+    if (oc) {
+      const [ox, oy] = px(hop.over, g);
+      const sq = 1 - 0.17 * Math.sin(Math.PI * t);
+      drawPeg(ox, oy, oc, g, false, { scale: sq });
+    }
+  }
+
+  // 跳跃：一条淡金色抛物线轨迹，随腾空渐显
+  if (isJump && t > 0.015) {
+    const ctrlY = my - liftMax * 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.quadraticCurveTo(mx, ctrlY, bx, by);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = `rgba(255, 238, 176, ${(0.78 * Math.sin(Math.PI * t)).toFixed(3)})`;
+    ctx.lineWidth = s * 0.15;
+    ctx.shadowColor = 'rgba(255, 190, 60, 0.7)';
+    ctx.shadowBlur = s * 0.26;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 落地前的一圈水波
+  if (t > 0.68) {
+    const p = (t - 0.68) / 0.32;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, by, s * (0.34 + 0.22 * p), 0, Math.PI * 2);
+    ctx.strokeStyle = isJump ? `rgba(255, 214, 120, ${(0.6 * (1 - p)).toFixed(3)})` : `rgba(255, 255, 255, ${(0.5 * (1 - p)).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.4, s * 0.055);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 拖尾残影：沿同一条抛物线画出前几帧的淡淡影子，让弧线更明显
+  for (let k = 3; k >= 1; k--) {
+    const tk = t - k * 0.09;
+    if (tk <= 0) continue;
+    const arcK = 4 * tk * (1 - tk);
+    const gx = ax + (bx - ax) * tk;
+    const gy = ay + (by - ay) * tk - liftMax * arcK;
+    const rr = s * 0.36 * (0.97 - 0.1 * k);
+    ctx.beginPath();
+    ctx.arc(gx, gy, rr, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${COLOR_RGB[anim.color] || COLOR_RGB.blue}, ${(0.26 / k).toFixed(3)})`;
+    ctx.fill();
+  }
+
+  // 沿抛物线飞行（水平匀速 + 垂直抛物线，和轨迹线完全重合）
+  const arc = 4 * t * (1 - t);
+  const x = ax + (bx - ax) * t;
+  const y = ay + (by - ay) * t;
+  const lift = liftMax * arc;
+  const scale = 1 + (isJump ? 0.18 : 0.08) * arc;
+  drawPeg(x, y - lift, anim.color, g, false, {
+    scale,
+    shadowY: y,
+    shadowAlpha: 1 - 0.5 * arc,
+    shadowScale: 1 - 0.28 * arc,
+  });
+}
+
+function render() {
+  const g = geom();
+  ctx.clearRect(0, 0, g.w, g.h);
+  drawBoard(g);
+  if (!st) {
+    renderSide();
+    return;
+  }
+  // 可落点提示
+  for (const [k, type] of dests) {
+    const [x, y] = px(k, g);
+    drawDest(x, y, type, g);
+  }
+  const af = animFrameNow();
+  const skipTo = anim ? anim.finalTo : null;
+  const skipOver = af && af.hop.type === 'jump' ? af.hop.over : null;
+  // 棋子（动画期间跳过终点棋子与被越过的棋子，交给动画层绘制）
+  for (const k of Object.keys(st.board)) {
+    const kNum = Number(k);
+    if (anim && (kNum === skipTo || kNum === skipOver)) continue;
+    const [x, y] = px(kNum, g);
+    drawPeg(x, y, st.board[k], g, selected === kNum);
+  }
+  // 最后一手标记（动画结束后再显示）
+  if (!anim && st.lastMove) {
+    for (const k of [st.lastMove.from, st.lastMove.to]) {
+      const [x, y] = px(Number(k), g);
+      ctx.beginPath();
+      ctx.arc(x, y, g.spacing * 0.46, 0, Math.PI * 2);
+      ctx.strokeStyle = k === st.lastMove.to ? 'rgba(234, 88, 12, 0.9)' : 'rgba(234, 88, 12, 0.32)';
+      ctx.lineWidth = Math.max(1.6, g.spacing * 0.05);
+      ctx.setLineDash(k === st.lastMove.to ? [] : [g.spacing * 0.14, g.spacing * 0.12]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  // 跳跃 / 走子动画层
+  if (af) drawAnimFrame(af, g);
+  // 鼠标悬停的孔位微光
+  if (!anim && hoverKey != null && st.board[hoverKey] === mySeat && st.turn === mySeat && !st.winner) {
+    const [x, y] = px(hoverKey, g);
+    ctx.beginPath();
+    ctx.arc(x, y, g.spacing * 0.4, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.lineWidth = Math.max(1.5, g.spacing * 0.045);
+    ctx.stroke();
+  }
+  renderSide();
+}
+
+function renderSide() {
+  statusEl.className = 'status-text';
+  if (btnResign) btnResign.classList.toggle('hidden', !st || !!st.winner || !mySeat);
+  badgeEl.textContent = roomRef ? `第 ${roomRef.table} 桌 · ${mySeat ? '你执' + COLOR_NAME[mySeat] : '观战'}` : '跳棋';
+  const list = st ? playersOf(st) : activeSeats();
+  infoRows.innerHTML = list
+    .map((color) => {
+      const done = st ? progressOf(color) : 0;
+      const me = mySeat === color ? '（你）' : '';
+      const out = st && (st.resigned || []).includes(color) ? ' · 已认输' : '';
+      return `<div class="info-row"><span><i class="dotc" style="background:${COLOR_CSS[color]}"></i>${COLOR_NAME[color]}${me}</span><b>已达 ${done} / 10${out}</b></div>`;
+    })
+    .join('');
+  if (!st) {
+    statusEl.textContent = '准备开始…';
+    subEl.textContent = '';
+    msgEl.classList.add('hidden');
+    infoMoves.textContent = '0';
+    return;
+  }
+  infoMoves.textContent = String(st.moveCount);
+  msgEl.textContent = msg;
+  msgEl.classList.toggle('hidden', !msg);
+  if (st.winner) {
+    if (mySeat) {
+      const win = st.winner === mySeat;
+      statusEl.textContent = win ? `你赢了！${COLOR_NAME[st.winner]} 10 子全部到达` : `${COLOR_NAME[st.winner]}获胜`;
+      statusEl.classList.add(win ? 'win' : 'lose');
+    } else {
+      statusEl.textContent = `${COLOR_NAME[st.winner]}获胜！10 子全部到达`;
+      statusEl.classList.add('win');
+    }
+    subEl.textContent = isHost ? '点「再来一局」继续，或离开桌子。' : '等待房主再来一局…';
+    return;
+  }
+  if (!mySeat) {
+    statusEl.textContent = `轮到${COLOR_NAME[st.turn]}走棋`;
+    subEl.textContent = '你正在观战。';
+    return;
+  }
+  if (st.turn === mySeat) {
+    statusEl.textContent = `轮到你走棋（${COLOR_NAME[mySeat]}）`;
+    statusEl.classList.add('my');
+    subEl.textContent = '点自己的棋子选中，再点绿色落点走一步，或点金色落点跳跃（可连跳）。';
+  } else {
+    const seat = roomRef?.seats?.[st.turn];
+    const isAi = seat && (seat.kind === 'ai' || seat.auto === true);
+    const offline = seat && seat.kind === 'human' && !seat.auto && seat.connected === false;
+    statusEl.textContent = isAi
+      ? seat.auto
+        ? `对方掉线，电脑代打中（${COLOR_NAME[st.turn]}）…`
+        : `电脑思考中（${COLOR_NAME[st.turn]}）…`
+      : offline
+        ? `对方已掉线，等待重连（${COLOR_NAME[st.turn]}）…`
+        : `等待对方走棋（${COLOR_NAME[st.turn]}）`;
+    subEl.textContent = isAi ? '电脑会很快走棋；玩家回来后交还控制权。' : offline ? '超过 1 分钟未重连将由电脑代打。' : '对方走完会自动同步过来。';
+  }
+}
+
+// ---------------------------------------------------------------- 交互
+function hitTest(ev) {
+  const rect = canvas.getBoundingClientRect();
+  const g = geom();
+  const x = ev.clientX - rect.left;
+  const y = ev.clientY - rect.top;
+  let best = null;
+  let bestD = Infinity;
+  for (const cell of cells) {
+    const [cx, cy] = px(cell.key, g);
+    const d = Math.hypot(x - cx, y - cy);
+    if (d < bestD) {
+      bestD = d;
+      best = cell.key;
+    }
+  }
+  return bestD <= g.spacing * 0.62 ? best : null;
+}
+
+function submitMove(from, to) {
+  if (isHost) {
+    if (!st || st.board[from] == null) return;
+    const prevBoard = { ...st.board };
+    const color = prevBoard[from];
+    if (!applyMove(from, to)) return;
+    publish();
+    startMoveAnim(prevBoard, { from, to, color }, () => {
+      maybeAi();
+      scheduleTurnTimer();
+    });
+    return;
+  }
+  msg = '等待房主确认…';
+  render();
+  void lobby.action('intent', { intent: { type: 'move', from, to } }).then((room) => {
+    if (!room) {
+      msg = '走子没有成功，请重试';
+      render();
+    }
+  });
+}
+
+function clickAt(k) {
+  if (!st || st.winner || !mySeat || st.turn !== mySeat || anim) return;
+  if (k == null) return;
+  msg = '';
+  if (selected != null && dests.has(k)) {
+    const from = selected;
+    selected = null;
+    dests = new Map();
+    submitMove(from, k);
+    return;
+  }
+  const c = st.board[k];
+  if (c && c === mySeat) {
+    selected = k;
+    dests = legalDests(k);
+    if (!dests.size) msg = '这枚棋子暂时没有可走的位置';
+    render();
+    return;
+  }
+  if (selected != null) {
+    if (c && c !== mySeat) msg = '不能走到对方棋子上面';
+    selected = null;
+    dests = new Map();
+    render();
+  }
+}
+
+canvas.addEventListener('click', (ev) => clickAt(hitTest(ev)));
+canvas.addEventListener('mousemove', (ev) => {
+  const k = hitTest(ev);
+  if (k !== hoverKey) {
+    hoverKey = k;
+    render();
+  }
+});
+canvas.addEventListener('mouseleave', () => {
+  if (hoverKey != null) {
+    hoverKey = null;
+    render();
+  }
+});
+
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(render, 60);
+});
+
+btnLeave.addEventListener('click', () => {
+  if (st && !st.winner && mySeat && !confirm('对局还在进行，确定离开这张桌子吗？')) return;
+  void lobby.leave();
+});
+let resignArmed = false;
+let resignTimer = null;
+btnResign?.addEventListener('click', () => {
+  if (!st || st.winner || !mySeat) return;
+  if (!resignArmed) {
+    resignArmed = true;
+    btnResign.textContent = '再点确认认输';
+    clearTimeout(resignTimer);
+    resignTimer = setTimeout(() => {
+      resignArmed = false;
+      if (btnResign) btnResign.textContent = '认输';
+    }, 3000);
+    return;
+  }
+  resignArmed = false;
+  clearTimeout(resignTimer);
+  btnResign.textContent = '认输';
+  if (isHost) {
+    if (applyResign(mySeat)) {
+      clearTurnTimer();
+      clearTimeout(aiTimer);
+      publish();
+      render();
+    }
+    return;
+  }
+  msg = '等待房主确认…';
+  render();
+  void lobby.action('intent', { intent: { type: 'resign' } }).then((room) => {
+    if (!room) {
+      msg = '认输没有成功，请重试';
+      render();
+    }
+  });
+});
+btnAgain.addEventListener('click', () => {
+  if (!isHost) return;
+  void lobby.action('again');
+});
+
+const lobby = mountTableLobby({
+  root: lobbyRoot,
+  game: 'checkers',
+  title: '跳棋 · 六角星跳棋（2 / 3 / 6 人）',
+  subtitle: '2 人、3 人或 6 人同盘：10 枚棋子从自己的角出发，走一步或连续跳过棋子，先全部占满正对面的角者胜。三档电脑 + 朋友同桌对弈。',
+  accent: '#8b5cf6',
+  seats: [
+    { key: 'red', label: '红方（下方）', color: '#e8503f' },
+    { key: 'blue', label: '蓝方（上方）', color: '#3563d6' },
+    { key: 'green', label: '绿方（右上）', color: '#2e9e5b' },
+    { key: 'yellow', label: '黄方（左上）', color: '#d9a514' },
+    { key: 'purple', label: '紫方（右下）', color: '#8b5cf6' },
+    { key: 'orange', label: '橙方（左下）', color: '#e8792e' },
+  ],
+  minPlayers: 2,
+  rules: [
+    {
+      key: 'players',
+      label: '玩家人数',
+      desc: '2 人用上下对角；3 人各占相隔 120° 的三个角（红下方 / 绿右上 / 黄左上）；6 人六角各据一方，各以正对面的角为目标。修改人数后座位会随之变化，需要把新增座位补满（真人或电脑）才能开始。',
+      type: 'radio',
+      options: [
+        { value: '2', label: '2 人', desc: '红方（下方）对蓝方（上方）' },
+        { value: '3', label: '3 人', desc: '红（下）/ 黄（左上）/ 绿（右上），按顺时针轮转' },
+        { value: '6', label: '6 人', desc: '六角各一方，60 枚棋子' },
+      ],
+    },
+    {
+      key: 'first',
+      label: '先手顺序',
+      desc: '与电脑对战时指定谁先走：玩家先手=你（房主）先走；电脑先手=电脑座位先走。双人对战时默认按座位顺序。',
+      type: 'radio',
+      options: [
+        { value: 'me', label: '玩家先手', desc: '你（房主）先走/先下' },
+        { value: 'ai', label: '电脑先手', desc: '电脑先走/先下' },
+      ],
+    },
+  ],
+  rulesNote: '只有房主可以在开局前修改人数/先手；先把多出来的座位腾空才能减少人数。',
+  rulesHtml: `<b>规则</b>：每方 10 枚棋子占据六角星的一个角，目标是把自己的 10 枚棋子全部移进正对面的角，先占满者胜。2 人：红（下）↔ 蓝（上）；3 人：红（下）、黄（左上）、绿（右上），各自目标为对面的空角；6 人：六方各占一角（下红 / 左下橙 / 左上黄 / 上蓝 / 右上绿 / 右下紫）。行棋顺序一律按棋盘**顺时针**：2 人红→蓝；3 人红→黄→绿；6 人红→橙→黄→蓝→绿→紫。每回合可走一步到相邻空格，或跳过相邻的一枚棋子落到紧挨着的空格，连续跳跃可一次连跳多步。`,
+  onRoom: onLobbyRoom,
+  onLeave,
+});
+
+// 调试 / 测试钩子
+window.__checkers = {
+  state: () => (st ? {
+    board: Object.fromEntries(Object.entries(st.board).map(([k, v]) => [String(k), v])),
+    players: playersOf(st), turn: st.turn, winner: st.winner, moveCount: st.moveCount,
+    selected, dests: [...dests.keys()],
+    redDone: progressOf('red'), blueDone: progressOf('blue'),
+    done: Object.fromEntries(playersOf(st).map((c) => [c, progressOf(c)])),
+    armHomes: Object.fromEntries(ARM_COLOR.map((c, i) => [c, ARM_HOME[i].map(String)])),
+  } : null),
+  legal: (k) => [...legalDests(Number(k)).entries()],
+  cellKeyAt: (r, c) => (c < ROW_LEN[r] ? key(r, c) : null),
+  pixelOf: (k) => {
+    const rect = canvas.getBoundingClientRect();
+    const g = geom();
+    const [x, y] = px(Number(k), g);
+    return { x: rect.left + x, y: rect.top + y };
+  },
+  clickKey: (k) => clickAt(Number(k)),
+  animating: () => !!anim,
+  animCount: () => animCount,
+  turnDeadline: () => turnDeadline,
+  turnLimitMs: () => turnLimitMs(),
+  lobby: () => lobby,
+};
+
+void lobby.init();
+</script>
+</body>
+</html>

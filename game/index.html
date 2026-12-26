@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#3AADEF" />
+    <title>飞行棋 · 多人联机</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- ============ 大厅（10 张桌子，由通用桌子大厅模块渲染） ============ -->
+      <section id="view-lobby" class="view">
+        <div id="lobby-root"></div>
+      </section>
+
+      <!-- ============ 对局 ============ -->
+      <section id="view-game" class="view hidden">
+        <header class="game-top">
+          <button id="btn-lobby" class="btn btn-ghost btn-sm">← 离开桌子</button>
+          <div class="game-title">
+            <span class="game-logo" aria-hidden="true">✈</span> 飞行棋 <span id="rule-chip" class="rule-chip"></span>
+          </div>
+          <div class="game-top-right">
+            <label class="speed-pick">速度
+              <select id="speed-select" aria-label="动画速度">
+                <option value="0.5">0.5×</option>
+                <option value="0.75">0.75×</option>
+                <option value="1" selected>1×</option>
+                <option value="1.5">1.5×</option>
+                <option value="2">2×</option>
+              </select>
+            </label>
+            <button id="btn-resign" class="btn btn-ghost btn-sm hidden" style="color:#b91c1c;border-color:#e5b4b4">认输</button>
+            <button id="btn-restart" class="btn btn-ghost btn-sm" disabled>重开本局</button>
+          </div>
+        </header>
+
+        <main class="game-main">
+          <div class="board-area">
+            <div id="game-board" class="board"></div>
+            <div id="turn-float" class="turn-float"></div>
+          </div>
+
+          <aside class="side">
+            <section class="card turn-card">
+              <div class="turn-head">
+                <span id="turn-dot" class="turn-dot"></span>
+                <div class="turn-text">
+                  <b id="turn-name">准备开始</b>
+                  <small id="turn-sub">点击「掷骰子」</small>
+                </div>
+                <span id="streak-chip" class="streak-chip hidden">6 连击 ×2</span>
+              </div>
+              <div class="dice-row">
+                <div id="dice" class="dice"></div>
+                <button id="btn-roll" class="btn btn-primary btn-roll" disabled>掷骰子</button>
+              </div>
+              <div id="move-hint" class="move-hint"></div>
+            </section>
+
+            <section class="card players-card">
+              <div class="card-title">玩家</div>
+              <ul id="player-list" class="player-list"></ul>
+            </section>
+
+            <section class="card log-card">
+              <div class="card-title">对局记录</div>
+              <ul id="log-list" class="log-list"></ul>
+            </section>
+          </aside>
+        </main>
+      </section>
+
+      <!-- ============ 结算 ============ -->
+      <div id="overlay" class="overlay hidden"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
