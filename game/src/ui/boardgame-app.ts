@@ -112,9 +112,10 @@ let flipRaf = 0;
 let flipKey = '';
 let flipCount = 0;
 let lastFlipMoveCount = -1;
-let pendingMove: { room: TableRoom; r: number; c: number } | null = null;
+let pendingMove: { room: TableRoom; r: number; c: number; controller: AbortController } | null = null;
 
 function clearPendingMove(): void {
+  pendingMove?.controller.abort();
   pendingMove = null;
   canvas.removeAttribute('aria-busy');
 }
@@ -864,13 +865,13 @@ async function onBoardClick(ev: MouseEvent): Promise<void> {
   }
   hoverCell = null;
   setMoveMsg('');
-  const request = { room, r, c: col };
+  const request = { room, r, c: col, controller: new AbortController() };
   pendingMove = request;
   canvas.setAttribute('aria-busy', 'true');
   const sub = document.getElementById('sub-text');
   if (sub) sub.textContent = '正在确认落子…';
   redraw();
-  const res = await lobby.action('move', { move: { r, c: col } });
+  const res = await lobby.action('move', { move: { r, c: col }, moveCount: g.moves.length }, request.controller);
   if (pendingMove !== request) return;
   clearPendingMove();
   if (currentRoom?.startedAt !== room.startedAt) return;

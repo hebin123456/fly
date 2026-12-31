@@ -356,8 +356,36 @@ try {
 
       // 再落一手（电脑应手），随后认输并复盘
       const pt2 = g === 'gomoku' ? await boardPoint(page, 0, 14) : await boardPoint(page, 2, 3);
+      // 服务器收到走法，但回执一直挂起且代理缓存了 SSE。只允许通过状态核对恢复。
+      await page.js(`(() => {
+        const es = window.__bg.lobby().es, receive = es.onmessage, original = window.fetch;
+        const canvas = document.querySelector('#board-box canvas'), buffered = [];
+        let count = 0, aborted = false;
+        es.onmessage = ev => buffered.push(ev);
+        window.fetch = async (url, options) => {
+          if (!String(url).endsWith('/action') || JSON.parse(options.body).action !== 'move') return original(url, options);
+          count++;
+          await original(url, options);
+          return new Promise((resolve, reject) => {
+            const stop = () => { aborted = true; reject(new DOMException('confirmed', 'AbortError')); };
+            if (options.signal.aborted) stop();
+            else options.signal.addEventListener('abort', stop, { once: true });
+          });
+        };
+        window.restoreMoves = () => {
+          window.fetch = original;
+          es.onmessage = receive;
+          const before = window.__bg.room().version;
+          buffered.forEach(e => receive(e));
+          const room = window.__bg.room();
+          return count === 1 && aborted && canvas.isConnected && !canvas.hasAttribute('aria-busy') &&
+            room.version === before && room.state.moves.length === 2 && room.state.turn === 'black';
+        };
+      })()`);
       await page.mouse(pt2.x, pt2.y);
       const movedAgain = await page.waitFor(`${g} 再次落子并等电脑应手`, `window.__bg.room()?.state?.moves?.length >= 2`, 10000);
+      const recovered = await page.js('window.restoreMoves()');
+      check(`${g} 回执与推送同时延迟时自动解除落子等待、显示电脑应手，迟到帧不回退`, !!movedAgain && recovered);
       if (g === 'gomoku') check('五子棋透视远端角点准确命中', await page.js('window.__bg.room().state.board[0][14] === 1'));
       await page.js(`document.getElementById('btn-resign').click()`);
       const armedText = await page.js(`document.getElementById('btn-resign')?.textContent || ''`);
@@ -1278,9 +1306,20 @@ try {
   const t1 = await ttA.waitFor('A 自己落子', `window.__ttt.state().board[0] === 'X' && window.__ttt.state().turn === 'O'`, 8000);
   const t1b = await ttB.waitFor('B 收到房主落子', `window.__ttt.state().board[0] === 'X' && window.__ttt.state().turn === 'O'`, 8000);
   check('房主落子实时同步给客人', !!t1 && !!t1b);
+  await ttA.js(`(() => {
+    const es = window.__ttt.lobby().es, receive = es.onmessage, buffered = [];
+    es.onmessage = e => buffered.push(e);
+    window.flushIntents = () => {
+      es.onmessage = receive;
+      buffered.forEach(e => receive(e));
+      return window.__ttt.state().board.join('') === 'XO';
+    };
+  })()`);
   await ttB.js(`document.querySelectorAll('.tt-cell')[4].click()`);
   const t2 = await ttA.waitFor('A 收到客人落子', `window.__ttt.state().board[4] === 'O' && window.__ttt.state().turn === 'X'`, 8000);
   const t2b = await ttB.waitFor('B 看到房主确认后的棋盘', `window.__ttt.state().board[4] === 'O' && window.__ttt.state().turn === 'X'`, 8000);
+  const restored = await ttA.js('window.flushIntents()');
+  check('房主漏收客人走法时可自动补取，迟到消息不重复走子', !!t2 && restored);
   check('客人落子 → 房主中继 → 双方状态一致', !!t2 && !!t2b, await ttA.js(`JSON.stringify(window.__ttt.state())`));
   await ttB.shot('ttt-guest.png');
   await ttA.shot('ttt-host.png');

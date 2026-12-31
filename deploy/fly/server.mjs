@@ -304,6 +304,8 @@ function emptyTable(game, id) {
     game,
     id,
     version: 0,
+    lastEvents: [],
+    recentIntents: [],
     hostToken: null,
     password: '',
     createdAt: 0,
@@ -576,9 +578,22 @@ function listActiveTables() {
   return out;
 }
 
+// 只补发紧邻当前版本的公开动作，跨过多步时直接使用最新棋盘。
+// 中继操作并不保存在棋盘上，只有房主主会话能补取本局尚未收到的私有请求。
+function catchupEvents(t, token, after) {
+  if (!Number.isSafeInteger(after) || after < 0 || after >= t.version) return [];
+  if (token === t.hostToken && t.recentIntents.length) {
+    const missed = t.recentIntents.filter(item => item.seq > after && item.expires > Date.now()
+      && t.seats[item.event.seat]?.token === item.owner);
+    if (missed.length) return missed.map(item => ({ ...item.event, relaySeq: item.seq }));
+  }
+  return after === t.version - 1 ? t.lastEvents : [];
+}
+
 function broadcast(t, events = [], privateSender = null) {
   updateReleaseTimers(t);
   t.version += 1;
+  t.lastEvents = privateSender ? [] : events;
   for (const [tok, res] of t.clients) {
     if (privateSender && tok !== privateSender && tok !== t.hostToken) continue;
     try {
@@ -754,6 +769,7 @@ function startGame(t) {
   t.rng = null;
   t.hostState = null;
   t.publishSeq = 0;
+  t.recentIntents = [];
   if (!def.auth) return;
   if (t.game === 'gomoku') {
     // 执黑先行：首手固定为黑方座位（与谁坐无关，坐到黑方座位即先手）
@@ -1096,7 +1112,11 @@ function handleAction(t, body) {
     if (def.auth) throw httpError(400, '该游戏请直接发送走法');
     if (!member.seat) throw httpError(403, '只有入座的玩家才能操作');
     // 布阵交换位置等意图仅发给房主和发起端，其余玩家等房主发布各自的视图。
-    broadcast(t, [{ type: 'intent', seat: member.seat, intent: body.intent }], token);
+    const event = { type: 'intent', seat: member.seat, intent: body.intent };
+    if (Buffer.byteLength(JSON.stringify(event)) > 4096) throw httpError(400, '操作内容太长');
+    t.recentIntents.push({ event, owner: parentToken, seq: t.version + 1, expires: Date.now() + 15000 });
+    if (t.recentIntents.length > 32) t.recentIntents.shift();
+    broadcast(t, [event], token);
     return;
   }
   if (action === 'close') {
@@ -1205,6 +1225,7 @@ function handleAction(t, body) {
     if (t.game === 'gomoku' || t.game === 'reversi') {
       if (t.state.finished) throw httpError(409, '对局已经结束');
       if (member.seat !== t.state.turn) throw httpError(403, '还没轮到你');
+      if (body.moveCount != null && body.moveCount !== t.state.moves.length) throw httpError(409, '棋局已更新，请重新选择落点');
       const mv = body.move || {};
       const { r, c } = mv;
       if (!Number.isInteger(r) || !Number.isInteger(c)) throw httpError(400, '坐标必须是整数');
@@ -1357,6 +1378,14 @@ async function handleApi(req, res, pathname, url) {
     if (tail === 'state' && req.method === 'GET') {
       const token = String(url.searchParams.get('token') || '');
       if (!t || !resolveSession(t, token)) return sendJson(res, 401, { error: '会话已失效' });
+      if (url.searchParams.has('after')) {
+        const after = Number(url.searchParams.get('after'));
+        if (after === t.version) {
+          res.writeHead(204, { 'Cache-Control': 'private, no-store' });
+          return res.end();
+        }
+        return sendJson(res, 200, { seq: t.version, events: catchupEvents(t, token, after), room: publicTable(t, token) });
+      }
       const room = publicTable(t, token);
       // 暗棋完整局面仅在房主主设备刷新时恢复，不混入任何座位视图、广播或手柄响应。
       if (room.isHost && !GAME_DEFS[game].auth) {
@@ -1370,10 +1399,11 @@ async function handleApi(req, res, pathname, url) {
       if (!t || !resolveSession(t, token)) return sendJson(res, 401, { error: '会话已失效' });
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
+        'Cache-Control': 'private, no-cache, no-store, no-transform',
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
       });
+      res.flushHeaders();
       res.write('retry: 1500\n\n');
       t.clients.set(token, res);
       updateReleaseTimers(t);
@@ -1398,7 +1428,8 @@ async function handleApi(req, res, pathname, url) {
       }
       const send = () => {
         try {
-          res.write(`data: ${JSON.stringify({ seq: t.version, events: [], room: publicTable(t, token) })}\n\n`);
+          const after = Number(url.searchParams.get('after') ?? -1);
+          res.write(`data: ${JSON.stringify({ seq: t.version, events: catchupEvents(t, token, after), room: publicTable(t, token) })}\n\n`);
         } catch {
           /* ignore */
         }

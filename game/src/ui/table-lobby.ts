@@ -140,6 +140,9 @@ export class TableLobby {
   msg = '';
   msgKind: '' | 'err' | 'ok' = '';
   private es: EventSource | null = null;
+  private syncTimer: number | null = null;
+  private syncRequest: AbortController | null = null;
+  private fastSyncUntil = 0;
   private homeTimer: number | null = null;
   private refreshing = false;
   private tables: TableSummary[] = [];
@@ -168,6 +171,10 @@ export class TableLobby {
     this.opts = opts;
     // 进入浏览器后退缓存的旧页面也会占用同源 SSE 连接，导致切换几款游戏后请求排队。
     window.addEventListener('pagehide', () => this.closeEs());
+    window.addEventListener('online', () => this.scheduleSync(0));
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) this.scheduleSync(0);
+    });
     window.addEventListener('pageshow', (ev) => {
       if (ev.persisted && this.token) location.reload();
     });
@@ -896,14 +903,64 @@ export class TableLobby {
   }
 
   // ------------------------------------------------------------ SSE
+  // SSE 有时保持 OPEN，却被代理缓存，既没有消息也没有 error。用版本号核对，
+  // 不重发走法，不重建页面。正常推送及时到达时，延后这次检查。
+  private scheduleSync(delay?: number): void {
+    if (!this.es || !this.room) return;
+    if (this.syncTimer != null) clearTimeout(this.syncTimer);
+    const idle = this.room.started ? 3000 : 5000;
+    this.syncTimer = window.setTimeout(() => {
+      this.syncTimer = null;
+      void this.syncRoom();
+    }, delay ?? (Date.now() < this.fastSyncUntil ? 700 : idle));
+  }
+
+  private async syncRoom(): Promise<void> {
+    const room = this.room;
+    if (!this.es || !room || !this.token || this.syncRequest) return;
+    const request = new AbortController();
+    this.syncRequest = request;
+    const timer = window.setTimeout(() => request.abort(), 4500);
+    try {
+      const url = apiUrl(`api/tables/${this.opts.game}/${this.tableId}/state?token=${encodeURIComponent(this.token)}&after=${room.version}`);
+      const r = await fetch(url, { cache: 'no-store', signal: request.signal });
+      if (this.syncRequest !== request || r.status === 204) return;
+      if (r.status === 401) {
+        this.handleClosed('会话已失效，请重新入座');
+        return;
+      }
+      if (!r.ok) return;
+      const data = await r.json() as { room?: TableRoom; events?: TableEvent[] };
+      if (this.syncRequest !== request || !this.room || !data.room || data.room.version <= this.room.version) return;
+      this.fastSyncUntil = Date.now() + 3500;
+      this.applyRoom(data.room, data.events ?? []);
+    } catch (err) {
+      if (this.syncRequest === request && !request.signal.aborted && !(err instanceof TypeError)) console.error('[table] 同步失败', err);
+    } finally {
+      clearTimeout(timer);
+      if (this.syncRequest === request) {
+        this.syncRequest = null;
+        if (this.syncTimer == null) this.scheduleSync();
+      }
+    }
+  }
+
   private closeEs(): void {
+    if (this.syncTimer != null) clearTimeout(this.syncTimer);
+    this.syncTimer = null;
+    this.syncRequest?.abort();
+    this.syncRequest = null;
+    this.fastSyncUntil = 0;
     this.es?.close();
     this.es = null;
   }
   private connectEs(): void {
     if (this.tableId == null || !this.token) return;
-    const es = new EventSource(apiUrl(`api/tables/${this.opts.game}/${this.tableId}/events?token=${encodeURIComponent(this.token)}`));
+    // SSE 重连时保留正在进行的状态查询，避免弱网下反复取消。
+    this.es?.close();
+    const es = new EventSource(apiUrl(`api/tables/${this.opts.game}/${this.tableId}/events?token=${encodeURIComponent(this.token)}&after=${this.room?.version ?? -1}`));
     this.es = es;
+    if (this.syncTimer == null) this.scheduleSync(1000);
     let snapshot = true;
     es.onmessage = (ev) => {
       if (es !== this.es) return;
@@ -914,7 +971,14 @@ export class TableLobby {
           this.handleClosed(String(events.find((e) => e.type === 'room-closed')?.reason ?? ''));
           return;
         }
-        if (data.room) this.applyRoom(data.room, events, snapshot);
+        if (data.room && this.room && data.room.version >= this.room.version) {
+          this.fastSyncUntil = 0;
+          this.applyRoom(data.room, events, snapshot);
+          // 本人的走法可能已经通过 HTTP 确认，仍要核对下一手电脑应答。
+          if (events.some(e => (e.type === 'move' && !e.ai) || e.type === 'roll' || e.type === 'intent' || e.type === 'start')) {
+            this.scheduleSync(700);
+          } else this.scheduleSync();
+        }
         snapshot = false;
       } catch (err) {
         console.error('[table] 消息解析失败', err);
@@ -927,24 +991,23 @@ export class TableLobby {
     es.onerror = () => {
       if (es !== this.es) return;
       this.setMsg('连接中断，正在自动重连…', 'err');
-      // 刷新会在 pagehide 前触发 CLOSED，不能据此清除续座凭据。
-      // EventSource 遇到非 200 响应不会自动重连，确认凭据失效后才退出。
-      if (es.readyState === EventSource.CLOSED) {
-        window.setTimeout(async () => {
-          if (es !== this.es || !this.token) return;
-          const url = apiUrl(`api/tables/${this.opts.game}/${this.tableId}/state?token=${encodeURIComponent(this.token)}`);
-          const response = await fetch(url).catch(() => null);
-          if (es !== this.es) return;
-          if (response?.status === 401) this.handleClosed('会话已失效，请重新入座');
-          else this.connectEs();
-        }, 1500);
-      }
+      this.fastSyncUntil = Date.now() + 3500;
+      this.scheduleSync(50);
+      // 主动带最新版本重建连接。旧回调不能接管新桌，已离桌时不再重连。
+      es.close();
+      window.setTimeout(() => {
+        if (this.es === es && this.token) this.connectEs();
+      }, 1800);
     };
   }
 
   private applyRoom(room: TableRoom, events: TableEvent[], snapshot = false): void {
     // HTTP 与 SSE 谁先到谁更新。连接建立时的同版本空快照仍可能带有新的在线信息。
-    if (this.room && (room.version < this.room.version || (room.version === this.room.version && !snapshot))) return;
+    const previous = this.room?.version ?? -1;
+    if (room.version < previous || (room.version === previous && !snapshot)) return;
+    // 补取过程中也可能收到 SSE，丢掉已经处理过的操作，避免重复交换或走子。
+    if (room.version === previous) events = [];
+    else events = events.filter(e => typeof e.relaySeq !== 'number' || e.relaySeq > previous);
     // 中继房主已经在本地走棋；自己的发布回声不能重复绘制或重置电脑的思考计时。
     const echo = room.isHost && this.room?.startedAt === room.startedAt && events.length === 1 && events[0].type === 'state';
     const prevSeat = this.room?.mySeat ?? null;
@@ -1007,10 +1070,15 @@ export class TableLobby {
   }
 
   // ------------------------------------------------------------ 动作
-  async action(name: string, payload: Record<string, unknown> = {}): Promise<TableRoom | null> {
+  async action(name: string, payload: Record<string, unknown> = {}, request = new AbortController()): Promise<TableRoom | null> {
     if (!this.token || this.tableId == null) return null;
     const token = this.token;
     const starting = name === 'start';
+    if (name !== 'publish') {
+      // 请求本身上行较慢时，第一次查询可能早于落子。连续核对几次后退回空闲频率。
+      this.fastSyncUntil = Date.now() + 3500;
+      this.scheduleSync();
+    }
     if (starting) {
       if (this.startingToken === token) return null;
       this.startingToken = token;
@@ -1024,6 +1092,8 @@ export class TableLobby {
     const startedAt = this.room?.startedAt;
     const publishSeq = name === 'publish' ? ++this.publishSeq : undefined;
     const ackOnly = name === 'publish' || name === 'intent';
+    let timedOut = false;
+    const timeout = window.setTimeout(() => { timedOut = true; request.abort(); }, 8000);
     try {
       // 同步截取本手快照，再异步压缩；若上传完成顺序交换，服务器以 publishSeq 为准。
       const json = JSON.stringify({ token, action: name, startedAt, publishSeq, ackOnly: ackOnly || undefined, ...payload });
@@ -1038,9 +1108,10 @@ export class TableLobby {
         if (this.token !== token || this.room?.startedAt !== startedAt) return null;
       }
       const r = await fetch(apiUrl(`api/tables/${this.opts.game}/${this.tableId}/action`), {
-        method: 'POST', headers, body,
+        method: 'POST', headers, body, signal: request.signal,
       });
-      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; room?: TableRoom; events?: TableEvent[]; error?: string };
+      const j = await r.json().catch(() => ({})) as { ok?: boolean; room?: TableRoom; events?: TableEvent[]; error?: string };
+      if (request.signal.aborted) throw request.signal.reason;
       if (this.token !== token || !this.room) return null;
       if (r.ok && ackOnly && j.ok) return this.room;
       if (!r.ok || !j.room) {
@@ -1052,11 +1123,18 @@ export class TableLobby {
       if (j.room.version === this.room.version) return this.room;
       // 仅使用带完整事件的回执或开局前的桌况。私有 intent 和旧版服务端的对局仍按 SSE 顺序处理。
       if (!j.room.started || Array.isArray(j.events)) this.applyRoom(j.room, j.events ?? []);
+      if (name === 'move' || name === 'roll') this.scheduleSync(700);
       return j.room;
     } catch {
-      if (this.token === token) this.setMsg('网络错误，请稍后重试', 'err');
+      // 推送或查询先确认了落子，取消仍在等待的请求，释放浏览器连接。
+      if (request.signal.aborted && !timedOut) return null;
+      if (this.token === token) {
+        this.scheduleSync(0);
+        this.setMsg('网络异常，正在核对棋局…', 'err');
+      }
       return null;
     } finally {
+      clearTimeout(timeout);
       if (starting && this.startingToken === token) {
         this.startingToken = null;
         if (this.token === token && !this.room?.started) this.renderTable();

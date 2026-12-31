@@ -67,6 +67,9 @@ const stateOf = async (game, table, token) => {
   return { status: r.status, room: r.body.room };
 };
 
+const syncSince = (game, table, token, after) =>
+  api('GET', `/api/tables/${game}/${table}/state?token=${encodeURIComponent(token)}&after=${after}`);
+
 /** 打开一条 SSE，收集后续 data 事件，支持按条件等待 */
 async function openSse(game, table, token) {
   const ac = new AbortController();
@@ -235,9 +238,14 @@ try {
   const evMove = await sseG.wait((m) => m.events?.some((e) => e.type === 'move' && e.r === 7 && e.c === 7));
   check('落子回执与推送匹配', r.body.seq === evMove?.seq && JSON.stringify(r.body.events) === JSON.stringify(evMove?.events));
   check('SSE 把落子广播给同桌', !!evMove && evMove.room.state.turn === 'white');
+  const recovered = await syncSince('gomoku', 1, g1, evStart.seq);
+  check('漏收一步可补取棋盘和动作', recovered.body.room?.state?.board[7][7] === 1 && recovered.body.events?.[0]?.type === 'move');
+  check('同版本核对不传棋盘', (await syncSince('gomoku', 1, g1, evMove.seq)).status === 204);
+  check('同版本仍需有效会话', (await syncSince('gomoku', 1, 'expired', evMove.seq)).status === 401);
   const stG = await stateOf('gomoku', 1, g1);
   check('白方读取到最新棋盘', stG.room?.state?.board?.[7]?.[7] === 1 && stG.room.state.turn === 'white');
   r = await act('gomoku', 1, g1, 'move', { move: { r: 7, c: 8 } });
+  check('迟到的旧走法不能落在下一回合', (await act('gomoku', 1, h1, 'move', { move: { r: 0, c: 0 }, moveCount: 0 })).status === 409);
   check('白方落子成功', r.status === 200 && r.body.room?.state?.turn === 'black' && r.body.room?.state?.board?.[7]?.[8] === 2);
   r = await act('gomoku', 1, h1, 'move', { move: { r: 7, c: 7 } });
   check('不能落在已有棋子的位置', r.status === 409);
@@ -425,8 +433,14 @@ try {
   check('解压后的快照仍受请求大小限制', (await postCompressed({ ...publication, hostState: 'a'.repeat(800001) })).status === 400);
   const watchStream = await openSse('army', 1, wa);
   const hostStream = await openSse('army', 1, ha);
+  const beforeSwap = (await stateOf('army', 1, ha)).room.version;
   await act('army', 1, ga, 'intent', { intent: { type: 'swap', a: 11, b: 13 } });
   check('房主收到布阵请求', !!(await hostStream.wait(m => m.events.some(e => e.intent?.type === 'swap'))));
+  const missedSwap = (await syncSince('army', 1, ha, beforeSwap)).body;
+  check('仅房主补取漏掉的交换操作，响应不含完整底牌', missedSwap.events?.[0]?.intent?.type === 'swap' &&
+    missedSwap.events[0].relaySeq === missedSwap.seq && !missedSwap.room.hostState);
+  check('观战者不能补取私有操作', (await syncSince('army', 1, wa, beforeSwap)).body.events?.length === 0);
+  check('同版本不会重复补发交换操作', (await syncSince('army', 1, ha, missedSwap.seq)).status === 204);
   await act('army', 1, ha, 'publish', { publishSeq: 1, views: { red: { tag: 'old' } } });
   const vh = await stateOf('army', 1, ha);
   const vg = await stateOf('army', 1, ga);
